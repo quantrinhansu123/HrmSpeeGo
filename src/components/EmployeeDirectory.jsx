@@ -540,7 +540,7 @@ function EmployeeDirectory({
                                                 const rect = event.currentTarget.getBoundingClientRect()
                                                 setOpenMenu({
                                                     id: rowKey,
-                                                    top: rect.bottom + 4,
+                                                    top: Math.max(4, Math.min(rect.bottom + 4, window.innerHeight - 150)),
                                                     right: window.innerWidth - rect.right
                                                 })
                                             }}

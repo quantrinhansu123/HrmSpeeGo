@@ -759,6 +759,22 @@ function Attendance() {
       })
     })
 
+    // The filter is also a directory picker. A new hire has no punch rows yet,
+    // but must still be selectable so HR can see that their month is empty.
+    employees.forEach(employee => {
+      const name = String(employee.ho_va_ten || employee.name || '').trim()
+      const code = String(employee.employeeId || employee.username || '').trim()
+      const key = buildAttendanceEmployeeFilterKey(name, code)
+      if (key && !uniqueEmployees.has(key)) {
+        uniqueEmployees.set(key, {
+          key,
+          name: name || code,
+          codes: new Set(code ? [code] : []),
+          recordCount: 0
+        })
+      }
+    })
+
     return Array.from(uniqueEmployees.values())
       .map(option => ({ ...option, codes: Array.from(option.codes) }))
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
@@ -2313,7 +2329,7 @@ function Attendance() {
                   <option key={option.key} value={option.key}>
                     {option.name}
                     {option.codes.length > 0 ? ` (${option.codes.join(', ')})` : ''}
-                    {` — ${option.recordCount} lượt`}
+                    {option.recordCount ? ` — ${option.recordCount} lượt` : ' — chưa có lượt'}
                   </option>
                 ))}
               </select>
@@ -2446,7 +2462,11 @@ function Attendance() {
                     })
                 ) : (
                   <tr>
-                    <td colSpan="24" className="empty-state">Chưa có dữ liệu chấm công</td>
+                    <td colSpan="24" className="empty-state">
+                      {filterAttendanceEmployeeKey
+                        ? 'Nhân sự này chưa có lượt chấm công trong tháng đã chọn. Hồ sơ nhân sự không tự tạo lượt chấm công.'
+                        : 'Chưa có dữ liệu chấm công'}
+                    </td>
                   </tr>
                 )}
               </tbody>

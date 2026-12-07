@@ -230,6 +230,7 @@ export const matchAttendanceEmployee = (
   const confidence = best?.score || 0
   const gap = best ? Math.max(0, confidence - (second?.score || 0)) : 0
   const exactNameCandidates = ranked.filter(candidate => candidate.exactName)
+  const sameCodeCandidates = ranked.filter(candidate => candidate.exactCode)
   const exactNameCandidatesInBranch = exactNameCandidates.filter(
     candidate => candidate.branchMatch
   )
@@ -241,7 +242,7 @@ export const matchAttendanceEmployee = (
     Boolean(best) &&
     (
       uniqueExactName ||
-      (best.exactCode && (
+      (best.exactCode && sameCodeCandidates.length === 1 && (
         best.exactName ||
         !best.hasSourceName ||
         best.isPlaceholderName ||

@@ -7,6 +7,7 @@ import {
   buildAttendanceMappingKey,
   buildMonthlyAttendanceSourceKey,
   buildSourceEmployeeKey,
+  compactEmployeeIdentity,
   getCanonicalEmployeeCode,
   matchAttendanceEmployee,
   matchDetailedAttendanceEmployee,
@@ -1123,11 +1124,16 @@ function AttendanceImportModal({
         // Old manual mappings can link a ROW placeholder to a different person.
         // This format always re-matches against the current employee directory.
         const isDeterministicImport = metadata.isMonthlyMatrix || metadata.isDetailedAttendanceList
-        const storedMapping = isDeterministicImport ? null : employeeMappings?.[mappingKey]
+        const codeKey = compactEmployeeIdentity(sourceCode)
+        const reusedCode = codeKey && companyScopedEmployees.filter(employee =>
+          [employee.employeeId, employee.employee_id, employee.username, employee.code]
+            .some(value => compactEmployeeIdentity(value) === codeKey)
+        ).length > 1
+        const storedMapping = isDeterministicImport || reusedCode ? null : employeeMappings?.[mappingKey]
         const mappedEmployee = storedMapping?.employeeId
           ? employeesById.get(String(storedMapping.employeeId))
           : null
-        const currentEmployee = !isDeterministicImport && preserveExistingMatches
+        const currentEmployee = !isDeterministicImport && !reusedCode && preserveExistingMatches
           ? employeesById.get(String(log.employeeId))
           : (mappedEmployee || null)
         const smartMatch = currentEmployee

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { fbGet, fbGetAttendanceLogsByMonth, fbGetEmployeesDirectory, fbListCollectionIds, fbSet } from '../services/firebase'
+import { appendMissingDirectoryEmployees } from '../utils/attendanceSnapshotDirectory'
 import {
   hydrateAttendanceSummaryRows
 } from '../utils/attendanceSummary'
@@ -233,6 +234,7 @@ function AttendancePreview() {
   const [summarizing, setSummarizing] = useState(false)
   const [error, setError] = useState('')
   const [hasSnapshot, setHasSnapshot] = useState(false)
+  const [directoryGap, setDirectoryGap] = useState(0)
   const [isImportOpen, setIsImportOpen] = useState(false)
   const [importEmployees, setImportEmployees] = useState([])
   const [importLogs, setImportLogs] = useState([])
@@ -398,16 +400,21 @@ function AttendancePreview() {
     })
   }, [activeWeek, attendanceSettings, rows, month, monthDaysHeader, excelSearch, manualWorkdays])
 
-  const applySnapshot = useCallback((snapshot, nextMonth) => {
+  const applySnapshot = useCallback((snapshot, nextMonth, employeeData) => {
     if (!snapshot?.rows) {
       setRows([])
       setGeneratedAt('')
       setSourceLogCount(0)
       setHasSnapshot(false)
+      setDirectoryGap(0)
       return []
     }
-    const nextRows = groupRowsByDepartment(hydrateAttendanceSummaryRows(snapshot.rows))
+    const { rows: completeRows, added } = appendMissingDirectoryEmployees(
+      snapshot.rows, employeeData, nextMonth || snapshot.month
+    )
+    const nextRows = groupRowsByDepartment(hydrateAttendanceSummaryRows(completeRows))
     setRows(nextRows)
+    setDirectoryGap(added)
     setGeneratedAt(snapshot.generatedAt || '')
     setSourceLogCount(Number(snapshot.sourceLogCount || 0))
     setHasSnapshot(true)
@@ -487,17 +494,18 @@ function AttendancePreview() {
     setLoading(true)
     setError('')
     try {
-      const [snapshot, storedSettings, storedManuals, storedNotes] = await Promise.all([
+      const [snapshot, storedSettings, storedManuals, storedNotes, employeeData] = await Promise.all([
         fbGet(`hr/attendanceMonthSummaries/${targetMonth}`, companyId),
         fbGet('hr/attendanceSettings/default', companyId),
         fbGet(`hr/manualWorkdays/${targetMonth}`, companyId),
         fbGet(`hr/attendanceNotes/${targetMonth}`, companyId),
+        fbGetEmployeesDirectory(companyId),
         loadConfirmations(targetMonth)
       ])
       setAttendanceSettings(normalizeAttendanceShiftSettings(storedSettings))
       setManualWorkdays(storedManuals || {})
       setAttendanceNotes(storedNotes || {})
-      applySnapshot(snapshot, targetMonth)
+      applySnapshot(snapshot, targetMonth, employeeData)
     } catch (requestError) {
       console.error('Không tải được bảng công đã tổng hợp:', requestError)
       setError('Không thể tải bảng công đã tổng hợp.')
@@ -537,13 +545,14 @@ function AttendancePreview() {
           : (nonEmptyIndex >= 0 ? nonEmptyIndex : (currentIndex >= 0 ? currentIndex : 0))
         const initialMonth = months[initialIndex] || current
         const initialSnapshot = snapshots[initialIndex] || null
-        const [resolvedSnapshot, storedSettings, storedManuals, storedNotes] = await Promise.all([
+        const [resolvedSnapshot, storedSettings, storedManuals, storedNotes, employeeData] = await Promise.all([
           initialSnapshot
             ? Promise.resolve(initialSnapshot)
             : fbGet(`hr/attendanceMonthSummaries/${initialMonth}`, companyId),
           fbGet('hr/attendanceSettings/default', companyId),
           fbGet(`hr/manualWorkdays/${initialMonth}`, companyId),
           fbGet(`hr/attendanceNotes/${initialMonth}`, companyId),
+          fbGetEmployeesDirectory(companyId),
           loadConfirmations(initialMonth)
         ])
         if (cancelled) return
@@ -551,7 +560,7 @@ function AttendancePreview() {
         setManualWorkdays(storedManuals || {})
         setAttendanceNotes(storedNotes || {})
         setMonth(initialMonth)
-        applySnapshot(resolvedSnapshot, initialMonth)
+        applySnapshot(resolvedSnapshot, initialMonth, employeeData)
         setLoadedCompanyId(companyId)
       } catch (requestError) {
         console.error('Không tải được danh sách bảng công:', requestError)
@@ -669,8 +678,14 @@ function AttendancePreview() {
 
   const filteredExcelLogs = useMemo(() => {
     const term = normalizeSearch(excelSearch)
-    if (!term) return excelLogs
     return excelLogs.filter(log => {
+      if (activeWeek) {
+        const date = String(log.date || '').slice(0, 10)
+        const start = `${month}-${String(activeWeek.start).padStart(2, '0')}`
+        const end = `${month}-${String(activeWeek.end).padStart(2, '0')}`
+        if (date < start || date > end) return false
+      }
+      if (!term) return true
       const haystack = [
         log.displayEmployeeCode,
         log.sourceEmployeeCode,
@@ -684,7 +699,7 @@ function AttendancePreview() {
       ].map(normalizeSearch).join(' ')
       return haystack.includes(term)
     })
-  }, [excelLogs, excelSearch])
+  }, [excelLogs, excelSearch, activeWeek, month])
 
   const excelTotalPages = Math.max(1, Math.ceil(filteredExcelLogs.length / excelPageSize) || 1)
   const excelSafePage = Math.min(excelPage, excelTotalPages)
@@ -1338,6 +1353,12 @@ function AttendancePreview() {
         </MobileActions>
       </div>
     </header>
+
+    {hasSnapshot && directoryGap > 0 && (
+      <p className="attendance-preview-directory-notice" role="status">
+        {directoryGap} nhân sự mới đã được hiển thị với công trống. Bấm <strong>Tổng hợp lại</strong> để lưu vào bảng công tháng này; dữ liệu chấm công chỉ xuất hiện sau khi nhân sự chấm công hoặc được import.
+      </p>
+    )}
 
     {!hasSnapshot ? (
       <div className="attendance-preview-empty">

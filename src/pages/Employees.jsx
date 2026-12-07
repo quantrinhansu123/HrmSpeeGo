@@ -321,7 +321,7 @@ function Employees() {
     }
 
     const handleDelete = async (id, name) => {
-        if (!confirm(`Bạn có chắc muốn xóa nhân viên "${name}"?\n\nHành động này không thể hoàn tác!`)) {
+        if (!confirm(`Bạn có chắc muốn xóa nhân viên "${name}"?\n\nCác sự kiện chấm công và dữ liệu liên quan có thể bị xóa. Hành động này không thể hoàn tác!`)) {
             return
         }
 
@@ -336,7 +336,11 @@ function Employees() {
             setEmployees(prev => prev.filter(item => item.id !== id))
             alert(`Đã xóa nhân viên "${name}"`)
         } catch (error) {
-            alert(`Lỗi: ${error.message}`)
+            if (error.code === '23503') {
+                alert('Không thể xóa nhân sự vì hồ sơ đang liên kết với dữ liệu khác, như lịch sử chấm công. Hãy chuyển trạng thái sang Nghỉ việc để giữ lại lịch sử, hoặc liên hệ quản trị viên để xử lý dữ liệu liên quan.')
+            } else {
+                alert(`Lỗi: ${error.message}`)
+            }
         }
     }
 

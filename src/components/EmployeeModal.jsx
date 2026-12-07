@@ -623,6 +623,9 @@ function EmployeeModal({
 
       if (employee && employee.id) {
         const dbPayload = { ...mapAppToUser(payloadForm) }
+        // This form does not edit salary; do not overwrite existing values with blanks.
+        delete dbPayload.total_salary
+        delete dbPayload.salary_mechanism
         if (nextPassword) {
           dbPayload.password = nextPassword
         }
@@ -666,6 +669,8 @@ function EmployeeModal({
         if ('id' in formData) delete formData.id
 
         const dbPayload = { ...mapAppToUser(payloadForm) }
+        delete dbPayload.total_salary
+        delete dbPayload.salary_mechanism
         dbPayload.password = nextPassword || '123456'
         dbPayload.id = crypto.randomUUID()
         savedEmployeeId = dbPayload.id

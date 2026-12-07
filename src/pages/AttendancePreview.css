@@ -34,6 +34,15 @@
   font-size: 14px;
 }
 
+.attendance-preview-directory-notice {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #a9c9e8;
+  border-radius: 8px;
+  background: #e7f2ff;
+  color: #173c65;
+}
+
 .attendance-preview-actions {
   display: flex;
   flex-wrap: wrap;

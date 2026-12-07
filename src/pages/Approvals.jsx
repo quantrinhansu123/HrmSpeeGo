@@ -313,6 +313,7 @@ function Approvals() {
   const [subject, setSubject] = useState('')
   const [content, setContent] = useState('')
   const [attachments, setAttachments] = useState([])
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false)
   const [leaveStartDate, setLeaveStartDate] = useState(new Date().toISOString().slice(0, 10))
   const [leaveEndDate, setLeaveEndDate] = useState(new Date().toISOString().slice(0, 10))
   const [leaveDuration, setLeaveDuration] = useState('full')
@@ -1303,12 +1304,28 @@ function Approvals() {
   const addStep = () => setApproverSteps((prev) => [...prev, emptyStep()])
   const removeStep = (idx) => setApproverSteps((prev) => prev.filter((_, i) => i !== idx))
 
-  const handleFilesSelected = (e) => {
+  const handleFilesSelected = async (e) => {
     const files = Array.from(e.target.files || [])
-    // Only file names are kept for display — there is no file-storage backend wired
-    // up for this module yet, so the actual bytes are not persisted.
-    setAttachments((prev) => [...prev, ...files.map((f) => ({ name: f.name }))])
     e.target.value = ''
+    if (!files.length) return
+    if (attachments.length + files.length > 5 || files.some(file => file.size > 2 * 1024 * 1024)) {
+      alert('Tối đa 5 tệp, mỗi tệp không quá 2 MB.')
+      return
+    }
+    setAttachmentsLoading(true)
+    try {
+      const added = await Promise.all(files.map(file => new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve({ name: file.name, type: file.type, size: file.size, data: reader.result })
+        reader.onerror = () => reject(reader.error || new Error('Không đọc được tệp'))
+        reader.readAsDataURL(file)
+      })))
+      setAttachments(previous => [...previous, ...added])
+    } catch (error) {
+      alert('Không đọc được tệp: ' + error.message)
+    } finally {
+      setAttachmentsLoading(false)
+    }
   }
 
   const validateForm = () => {
@@ -2197,7 +2214,7 @@ function Approvals() {
                     style={{ display: 'none' }}
                     onChange={handleFilesSelected}
                   />
-                  <button type="button" className="apv-attach-btn" onClick={() => fileInputRef.current?.click()}>
+                  <button type="button" className="apv-attach-btn" disabled={attachmentsLoading} onClick={() => fileInputRef.current?.click()}>
                     <i className="fas fa-paperclip"></i> Thêm tập tin
                   </button>
                   {attachments.length > 0 && (
@@ -2206,7 +2223,7 @@ function Approvals() {
                         <div key={i} className="apv-attach-chip">
                           <i className="fas fa-paperclip"></i>
                           <span>{a.name}</span>
-                          <button onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>
+                          <button type="button" onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>
                             <i className="fas fa-times"></i>
                           </button>
                         </div>
@@ -2389,7 +2406,7 @@ function Approvals() {
             <div className="apv-actionbar">
               <button
                 className="apv-btn apv-btn--primary"
-                disabled={submitting || selectedTemplateUsage.limitReached || leaderLoading || (isEmployee && !teamLeader) || (selectedTemplateUsesLeaveDates && leaveType === 'paid' && (balanceLoading || leaveMonthlyUsageLoading))}
+                disabled={submitting || attachmentsLoading || selectedTemplateUsage.limitReached || leaderLoading || (isEmployee && !teamLeader) || (selectedTemplateUsesLeaveDates && leaveType === 'paid' && (balanceLoading || leaveMonthlyUsageLoading))}
                 onClick={handleSubmitRequest}
               >
                 {submitting ? (
@@ -2524,7 +2541,7 @@ function Approvals() {
                       {selectedRequest.attachments.map((a, i) => (
                         <div key={i} className="apv-attach-chip">
                           <i className="fas fa-paperclip"></i>
-                          <span>{a.name}</span>
+                          {a.data ? <a href={a.data} download={a.name}>{a.name}</a> : <span>{a.name} (không có dữ liệu tệp)</span>}
                         </div>
                       ))}
                     </div>

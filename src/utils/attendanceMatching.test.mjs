@@ -11,6 +11,16 @@ import {
   scopeAttendanceEmployeesByCompany
 } from './attendanceMatching.js'
 
+test('reused employee codes require a unique name before automatic matching', () => {
+  const employees = [
+    { id: 'old', employeeId: 'NV01', ho_va_ten: 'Nguyễn Văn An', trang_thai: 'Nghỉ việc' },
+    { id: 'new', employeeId: 'NV01', ho_va_ten: 'Trần Thị Bình', trang_thai: 'Đang làm việc' }
+  ]
+  assert.equal(matchAttendanceEmployee('NV01', '', employees).employee, null)
+  assert.equal(matchAttendanceEmployee('NV01', 'Trần Thị Bình', employees).employee.id, 'new')
+  assert.equal(matchAttendanceEmployee('NV01', 'Nguyễn Văn An', employees).employee.id, 'old')
+})
+
 test('ghép hồ sơ không làm mất bộ phận gốc trong Excel', () => {
   const log = applyEmployeeToAttendanceLog({
     employeeName: 'Nhân viên A',
