@@ -2187,7 +2187,7 @@ function Approvals() {
                     onChange={handleFilesSelected}
                   />
                   <button type="button" className="apv-attach-btn" disabled={readingAttachments || submitting} onClick={() => fileInputRef.current?.click()}>
-                    <i className="fas fa-paperclip"></i> {readingAttachments ? '?ang ??c t?p...' : 'Th?m t?p tin'}
+                    <i className="fas fa-paperclip"></i> {readingAttachments ? 'Đang đọc tệp...' : 'Thêm tập tin'}
                   </button>
                   <small>Tối đa 5 tệp, mỗi tệp 2 MB; tổng dung lượng 5 MB.</small>
                   {errors.attachments && <div className="apv-field-error" role="alert">{errors.attachments}</div>}
