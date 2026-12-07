@@ -27,15 +27,23 @@ import {
 } from '../utils/attendanceCalculations'
 import { openAttendancePrintWindow } from '../utils/attendancePdf'
 import { resolveAttendanceDepartment } from '../utils/attendanceDepartment'
+import { calculateAttendanceDetailLogs } from '../utils/attendanceDetail'
 import './AttendancePreview.css'
 import MobileActions from '../components/MobileActions'
 
 const EXCEL_DETAIL_PAGE_SIZE = 100
 const EXCEL_DETAIL_PAGE_SIZE_OPTIONS = [50, 100, 200]
+const punchPairsForDisplay = log => Array.isArray(log?.punchPairs) && log.punchPairs.length
+  ? log.punchPairs
+  : [{ checkIn: log?.vao || log?.checkIn, checkOut: log?.ra || log?.checkOut }]
+const punchTimesForDisplay = (log, field) => punchPairsForDisplay(log)
+  .map(pair => formatTimeHM(pair[field]) || '-')
+  .join(' · ')
 const normalizeSearch = value => String(value || '')
   .normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '')
   .toLowerCase()
+  .replace(/đ/g, 'd')
   .trim()
 
 let XLSX = null
@@ -263,6 +271,7 @@ function AttendancePreview() {
   const [weekFilter, setWeekFilter] = useState('')
   const [payrollBundle, setPayrollBundle] = useState({
     penalties: [],
+    penaltiesError: '',
     leave: {},
     employees: {},
     kpis: []
@@ -435,14 +444,15 @@ function AttendancePreview() {
     if (!canEditWorkdays) return undefined
     const loadPayroll = async () => {
       const [penalties, leave, employees, kpis] = await Promise.all([
-        getPenaltiesByMonth(month).catch(() => []),
-        loadEmployeeLeaveSettings(companyId).catch(() => ({})),
+        getPenaltiesByMonth(month).then(items => ({ items, error: '' })).catch(requestError => ({ items: [], error: requestError.message || 'Không tải được dữ liệu chuyên cần.' })),
+        loadEmployeeLeaveSettings(companyId, Number(month.slice(0, 4))).catch(() => ({})),
         fbGetEmployeesDirectory().catch(() => ({})),
         fbGet('hr/kpiResults').catch(() => ({}))
       ])
       if (cancelled) return
       setPayrollBundle({
-        penalties: penalties || [],
+        penalties: penalties.items,
+        penaltiesError: penalties.error,
         leave: leave || {},
         employees: employees || {},
         kpis: kpis && typeof kpis === 'object' ? Object.values(kpis) : []
@@ -604,11 +614,9 @@ function AttendancePreview() {
           : []
         ).map(employee => [String(employee.id), employee])
       )
-      const list = logsData
-        ? Object.entries(logsData).map(([id, value]) =>
-            enrichExcelLog({ ...value, id }, employeesById)
-          )
-        : []
+      const logs = logsData ? Object.entries(logsData).map(([id, value]) => ({ ...value, id })) : []
+      const list = calculateAttendanceDetailLogs(logs, employeesById, attendanceSettings)
+        .map(log => enrichExcelLog(log, employeesById))
       list.sort((a, b) => {
         const nameA = String(a.employeeName || a.machineName || a.tenTheoMayChamCong || '')
         const nameB = String(b.employeeName || b.machineName || b.tenTheoMayChamCong || '')
@@ -637,8 +645,8 @@ function AttendancePreview() {
         const hours = Number(log.hours ?? log.soGio ?? log.gio ?? 0) || 0
         const gioPlus = Number(log.gioPlus ?? 0) || 0
         const tongGio = Number(log.tongGio ?? hours + gioPlus) || 0
-        const late = Number(log.lateMinutes ?? log.vaoTre ?? 0) || 0
-        const early = Number(log.earlyMinutes ?? log.raSom ?? 0) || 0
+        const late = Number(log.lateMinutes ?? log.vaoTre) || 0
+        const early = Number(log.earlyMinutes ?? log.raSom) || 0
         return {
           STT: index + 1,
           'Mã NV': log.displayEmployeeCode || log.sourceEmployeeCode || log.employeeCode || '',
@@ -650,8 +658,8 @@ function AttendancePreview() {
             ? new Date(`${dateStr}T00:00:00`).toLocaleDateString('vi-VN')
             : '',
           Thứ: log.dayOfWeek || log.thu || dayOfWeekFromDate(dateStr) || '',
-          Vào: formatTimeHM(log.vao || log.checkIn) || '',
-          Ra: formatTimeHM(log.ra || log.checkOut) || '',
+          Vào: punchTimesForDisplay(log, 'checkIn'),
+          Ra: punchTimesForDisplay(log, 'checkOut'),
           Công: log.cong ?? '',
           Giờ: hours || '',
           'Công+': log.congPlus ?? '',
@@ -823,7 +831,9 @@ function AttendancePreview() {
     if (!silent) {
       alert(
         `Đã lưu bảng công tháng ${targetMonth} (${snapshot.employeeCount || 0} nhân viên). ` +
-        'Bảng phạt đã đồng bộ các lỗi muộn/sớm/quên chấm từ bảng công (giữ dòng nhập tay).'
+        (snapshot.penaltySyncError
+          ? `Chưa đồng bộ được Bảng phạt: ${snapshot.penaltySyncError}. Hãy tổng hợp lại để thử lại.`
+          : 'Đã đồng bộ và áp dụng điểm trừ chuyên cần từ bảng công (giữ dòng nhập tay). Admin có thể chỉnh mức trừ tại Bảng điểm chuyên cần.')
       )
     }
     return snapshot
@@ -1155,7 +1165,12 @@ function AttendancePreview() {
     }
   }
 
-  const departmentRowSpans = useMemo(() => getConsecutiveDepartmentRowSpans(rows), [rows])
+  const filteredRows = useMemo(() => {
+    const term = normalizeSearch(excelSearch)
+    return term ? rows.filter(row => [row.employeeName, row.displayEmployeeCode || row.employeeCode, row.displayDepartment || row.department]
+      .some(value => normalizeSearch(value).includes(term))) : rows
+  }, [rows, excelSearch])
+  const departmentRowSpans = useMemo(() => getConsecutiveDepartmentRowSpans(filteredRows), [filteredRows])
   const calendar = useMemo(() => {
     const [year, monthNumber] = String(month || '').split('-').map(Number)
     const daysInMonth = year && monthNumber ? new Date(year, monthNumber, 0).getDate() : 31
@@ -1271,16 +1286,22 @@ function AttendancePreview() {
 
   return <div className="attendance-preview-page">
     <header>
-      <div>
+      <div className="attendance-preview-heading">
         <h1>Bảng công {month}</h1>
         <p className="attendance-company-context">Công ty: <strong>{companyName}</strong></p>
-        <p>
+        <p className="attendance-preview-save-status">
           {hasSnapshot
             ? `Đã lưu lúc ${formatGeneratedAt(generatedAt)}${sourceLogCount ? ` · ${sourceLogCount} bản ghi chấm công` : ''}`
             : 'Chưa có bảng công tháng này · Tải Excel để đồng bộ và lưu'}
         </p>
       </div>
+    </header>
+    <section className="attendance-preview-toolbar" aria-label="Bộ lọc và thao tác bảng công">
       <div className="attendance-preview-actions">
+        <label className="attendance-preview-search">
+          <span>Tìm nhân viên</span>
+          <span className="attendance-preview-search-field"><i className="fas fa-search" aria-hidden="true" /><input type="search" placeholder="Tên, mã NV, phòng ban..." value={excelSearch} onChange={event => setExcelSearch(event.target.value)} /></span>
+        </label>
         <label>
           Tháng
           <input
@@ -1292,7 +1313,7 @@ function AttendancePreview() {
         </label>
         {summaryMonths.length > 0 && (
           <label>
-            Đã lưu
+            Kỳ công đã lưu
             <select
               value={summaryMonths.includes(month) ? month : ''}
               onChange={event => event.target.value && handleMonthChange(event.target.value)}
@@ -1303,6 +1324,8 @@ function AttendancePreview() {
             </select>
           </label>
         )}
+      </div>
+      <div className="attendance-preview-commands">
         {canEditWorkdays && (
           <button
             type="button"
@@ -1310,7 +1333,7 @@ function AttendancePreview() {
             onClick={handleOpenImport}
             disabled={summarizing}
           >
-            Tải Excel & Lưu bảng công
+            <i className="fas fa-arrow-up-from-bracket" aria-hidden="true" /> Tải Excel & Lưu bảng công
           </button>
         )}
         <MobileActions>
@@ -1352,7 +1375,7 @@ function AttendancePreview() {
         )}
         </MobileActions>
       </div>
-    </header>
+    </section>
 
     {hasSnapshot && directoryGap > 0 && (
       <p className="attendance-preview-directory-notice" role="status">
@@ -1367,15 +1390,19 @@ function AttendancePreview() {
       </div>
     ) : (
       <>
-        <div className="attendance-preview-views" role="tablist" aria-label="Loại bảng">
-          <button type="button" className={sheet === 'attendance' ? 'is-active' : ''} onClick={() => setSheet('attendance')}>Bảng công</button>
-          {canEditWorkdays && <button type="button" className={sheet === 'payroll' ? 'is-active' : ''} onClick={() => setSheet('payroll')}>Bảng lương</button>}
+        <div className="attendance-preview-data-heading">
+          <div><h2>{sheet === 'payroll' ? 'Bảng lương tháng' : 'Tổng hợp chấm công'}</h2><p>{filteredRows.length} nhân viên{excelSearch.trim() ? ' phù hợp với tìm kiếm' : ` · Kỳ công ${month}`}</p></div>
+          <div className="attendance-preview-views" role="group" aria-label="Loại bảng">
+          <button type="button" aria-pressed={sheet === 'attendance'} className={sheet === 'attendance' ? 'is-active' : ''} onClick={() => setSheet('attendance')}>Bảng công</button>
+          {canEditWorkdays && <button type="button" aria-pressed={sheet === 'payroll'} className={sheet === 'payroll' ? 'is-active' : ''} onClick={() => setSheet('payroll')}>Bảng lương</button>}
+          </div>
         </div>
         {sheet === 'payroll' ? (
           <PayrollTable
-            rows={rows}
+            rows={filteredRows}
             employeesById={payrollEmployees}
             penalties={payrollBundle.penalties}
+            penaltiesError={payrollBundle.penaltiesError}
             leaveSettings={payrollBundle.leave}
             kpiByEmployee={payrollKpis}
             month={month}
@@ -1412,7 +1439,7 @@ function AttendancePreview() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, index) => (
+            {filteredRows.map((row, index) => (
               <tr key={row.employeeId} className={confirmations[String(row.employeeId)] ? 'is-confirmed' : ''}>
                 <td>{index + 1}</td>
                 {canEditWorkdays && <td>
@@ -1468,9 +1495,9 @@ function AttendancePreview() {
           </tbody>
         </table></div>
         <section className="attendance-preview-mobile" aria-label="Bảng công theo nhân viên">
-          {rows.length === 0 ? (
+          {filteredRows.length === 0 ? (
             <p className="attendance-preview-mobile__empty">Tháng này chưa có nhân viên trong bảng công.</p>
-          ) : rows.map(row => (
+          ) : filteredRows.map(row => (
             <article className="attendance-preview-mobile-card" key={row.employeeId}>
               <div className="attendance-preview-mobile-card__head">
                 <button type="button" onClick={() => openDetailRow(row)}>
@@ -1868,7 +1895,7 @@ function AttendancePreview() {
               </table>
               <div className="matrix-formula-legend">
                 <strong>Công thức công ngày:</strong>
-                <span>Có Vào/Ra → phút(Vào→Ra) ÷ 480 (tối đa 1 công)</span>
+                <span>Công tính theo ca đã cấu hình; tổng muộn/sớm dưới 60 phút không trừ công</span>
                 <span>P1 = phép 1 công</span>
                 <span>Hover ô để xem công thức chi tiết</span>
               </div>
@@ -1920,8 +1947,8 @@ function AttendancePreview() {
                         const hours = Number(log.hours ?? log.soGio ?? log.gio ?? 0) || 0
                         const gioPlus = Number(log.gioPlus ?? 0) || 0
                         const tongGio = Number(log.tongGio ?? hours + gioPlus) || 0
-                        const late = Number(log.lateMinutes ?? log.vaoTre ?? 0) || 0
-                        const early = Number(log.earlyMinutes ?? log.raSom ?? 0) || 0
+                        const late = Number(log.lateMinutes ?? log.vaoTre) || 0
+                        const early = Number(log.earlyMinutes ?? log.raSom) || 0
                         return (
                           <tr key={log.id || `${log.employeeId}-${dateStr}-${index}`}>
                             <td data-label="STT">{excelPageStart + index}</td>
@@ -1936,8 +1963,8 @@ function AttendancePreview() {
                                 : '-'}
                             </td>
                             <td data-label="Thứ">{log.dayOfWeek || log.thu || dayOfWeekFromDate(dateStr) || '-'}</td>
-                            <td data-label="Vào">{formatTimeHM(log.vao || log.checkIn) || '-'}</td>
-                            <td data-label="Ra">{formatTimeHM(log.ra || log.checkOut) || '-'}</td>
+                            <td data-label="Vào">{punchTimesForDisplay(log, 'checkIn')}</td>
+                            <td data-label="Ra">{punchTimesForDisplay(log, 'checkOut')}</td>
                             <td data-label="Công">{log.cong ?? '-'}</td>
                             <td data-label="Giờ">{hours ? hours.toFixed(2) : '-'}</td>
                             <td data-label="Công+">{log.congPlus ?? '-'}</td>

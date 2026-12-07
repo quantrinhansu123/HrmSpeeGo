@@ -35,6 +35,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_KEY
 - **Bảo hiểm / thuế:** `insuranceInfo`, `taxInfo`, `dependents`
 - **Chấm công:** `attendanceLogs`, `attendanceAdjustments`, `manualWorkdays`, `attendanceMonthSummaries` (snapshot bảng công theo tháng)
 - **Bảng phạt:** bảng Postgres riêng `attendance_penalties` (nhập tay theo ngày/nhân sự) — migration `20260911180000_attendance_penalties_table.sql`
+- **Điểm chuyên cần từ 11/2026:** chạy [`migrations/20261118100000_attendance_points.sql`](./migrations/20261118100000_attendance_points.sql) trong SQL Editor. Tạo bảng điểm và RPC riêng, giữ nguyên dữ liệu tiền cũ. Xem [quy chế và hướng dẫn sử dụng](../docs/attendance-points-policy.md).
 - **KPI:** `kpiTemplates`, `employeeKPIs`, `kpiConversions`, `kpiResults`
 - **Giao việc:** `tasks`, `taskLogs`
 - **Tuyển dụng:** `recruitmentPlans`, `candidates`, `candidateStatusLogs`
@@ -44,6 +45,12 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_KEY
 App vẫn gọi `fbGet` / `fbPush`… nhưng **đã trỏ sang Supabase** (`src/services/firebase.js`).
 
 ### Bật Bảng phép trên database đang dùng
+
+Phép **theo tháng**, mốc **đủ 6 tháng tròn** và điều kiện **tiếp tục hợp đồng**: chạy [`migrations/20261117100000_monthly_leave_accrual.sql`](./migrations/20261117100000_monthly_leave_accrual.sql) sau các migration dưới đây. Xem [quy tắc, đối soát dữ liệu cũ và cấu hình scheduler](../docs/monthly-leave.md). Migration mới thay giới hạn 2 lần/tháng và cách đọc số dư năm cũ; cần triển khai frontend và DB cùng phiên bản.
+
+Để tự đối soát phép mỗi ngày lúc **00:05 giờ Việt Nam**, chạy tiếp [`migrations/20261117110000_monthly_leave_cron.sql`](./migrations/20261117110000_monthly_leave_cron.sql) trong Supabase SQL Editor bằng role `postgres`. Job chạy trực tiếp bằng Supabase Cron (`pg_cron`), không cần cấu hình key hoặc quyền truy cập Vercel. Nếu đã có migration nghiệp vụ thì chỉ cần thêm migration cron này.
+
+Để liên kết **Ngày nghỉ phép** với đề xuất đã duyệt và lưu lịch sử điều chỉnh có ghi chú/tệp, chạy [`migrations/20261116100000_leave_day_links_and_adjustments.sql`](./migrations/20261116100000_leave_day_links_and_adjustments.sql) sau các migration hiện có. Xem [hướng dẫn sử dụng và kiểm tra](../docs/leave-days.md).
 
 Chạy riêng [`migrations/20260924100000_employee_leave_settings.sql`](./migrations/20260924100000_employee_leave_settings.sql) trong Supabase SQL Editor sau các migration xác thực nhân sự. Migration chỉ tạo bảng phép, hàm kiểm tra công ty và chính sách truy cập; không sửa dữ liệu nhân sự hoặc chấm công.
 
@@ -68,6 +75,16 @@ Chạy [`migrations/20261004081000_attendance_shift_for_profile.sql`](./migratio
 Chạy [`migrations/20261004082000_team_leader_title_match.sql`](./migrations/20261004082000_team_leader_title_match.sql) để lưu mục Leader trên hồ sơ và để đề xuất tìm đúng người duyệt.
 
 Chạy [`migrations/20261003130000_approval_monthly_leave_limit.sql`](./migrations/20261003130000_approval_monthly_leave_limit.sql) để hiển thị số lượt sử dụng phép năm trong tháng và giới hạn tối đa 2 lần/tháng cho đề xuất nghỉ phép.
+
+Chạy [`migrations/20261104100000_attendance_punch_corrections.sql`](./migrations/20261104100000_attendance_punch_corrections.sql) để bật yêu cầu điều chỉnh giờ vào/ra: nhân viên gửi yêu cầu từ **Bảng công cá nhân**, HR/quản lý duyệt tại **Duyệt điều chỉnh công**. Giờ chấm công chỉ được cập nhật sau khi duyệt.
+
+Chạy [`migrations/20261104120000_multiple_daily_attendance.sql`](./migrations/20261104120000_multiple_daily_attendance.sql) sau [`migrations/20261102100000_employee_shift_registrations.sql`](./migrations/20261102100000_employee_shift_registrations.sql) để cho phép đăng ký nhiều ca/ngày và chấm nhiều cặp vào/ra, bao gồm ca qua đêm.
+
+Sau đó chạy [`migrations/20261104130000_multi_punch_correction_support.sql`](./migrations/20261104130000_multi_punch_correction_support.sql) để đồng bộ giờ đã được HR duyệt sửa vào cặp chấm công tương ứng.
+
+Chạy tiếp [`migrations/20261104140000_online_attendance_account_login.sql`](./migrations/20261104140000_online_attendance_account_login.sql) để chấm công online hoạt động với tài khoản đăng nhập nội bộ và liên kết bản ghi với hồ sơ nhân viên. Sau đó chạy [`migrations/20261104150000_attendance_pair_corrections.sql`](./migrations/20261104150000_attendance_pair_corrections.sql) để sửa đúng từng lượt chấm trong ca sau khi HR duyệt.
+
+Chạy [`migrations/20261104160000_admin_assign_employee_shifts.sql`](./migrations/20261104160000_admin_assign_employee_shifts.sql) để admin gán một hoặc nhiều ca trực tiếp cho nhân viên trên trang **Đăng ký ca**; ca được duyệt ngay.
 
 ## Tài khoản mặc định
 - Email: `admin@company.local`

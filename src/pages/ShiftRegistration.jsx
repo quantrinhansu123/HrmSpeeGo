@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { fbGet } from '../services/firebase'
-import { decideShiftRegistrations, loadShiftRegistrations, saveShiftRegistrations } from '../services/shiftRegistrations'
+import { fetchUsersDirectory } from '../services/employeeDirectory'
+import { assignEmployeeShifts, decideShiftRegistrations, loadShiftRegistrations, saveShiftRegistrations } from '../services/shiftRegistrations'
 import { getCompanyIdForUser } from '../utils/companyContext'
 import { normalizeAttendanceShiftSettings } from '../utils/attendanceShift'
 import {
@@ -22,6 +23,7 @@ function ShiftRegistration() {
   const { user } = useAuth()
   const companyId = user?.company_id || user?.companyId || getCompanyIdForUser(user)
   const canApprove = user?.role === 'admin' || user?.role === 'hr'
+  const canAssign = user?.role === 'admin'
   const [weekStart, setWeekStart] = useState(() => weekStartKey(toDateKey(new Date())))
   const [options, setOptions] = useState(() => buildShiftOptions(normalizeAttendanceShiftSettings()))
   const [records, setRecords] = useState([])
@@ -31,10 +33,30 @@ function ShiftRegistration() {
   const [saving, setSaving] = useState(false)
   const [deciding, setDeciding] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [employees, setEmployees] = useState([])
+  const [employeeSearch, setEmployeeSearch] = useState('')
+  const [assignmentEmployeeId, setAssignmentEmployeeId] = useState('')
+  const [assignmentDate, setAssignmentDate] = useState('')
+  const [assignmentShiftIds, setAssignmentShiftIds] = useState([])
+  const [assigning, setAssigning] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
   const days = useMemo(() => weekDays(weekStart), [weekStart])
+
+  useEffect(() => {
+    if (!canAssign) return
+    fetchUsersDirectory()
+      .then(rows => setEmployees((rows || []).filter(row => row.id && row.name)
+        .sort((left, right) => left.name.localeCompare(right.name, 'vi'))))
+      .catch(requestError => setError(requestError.message || 'Không tải được danh sách nhân viên.'))
+  }, [canAssign])
+
+  useEffect(() => {
+    const today = toDateKey(new Date())
+    setAssignmentDate(current => days.some(day => day.date === current)
+      ? current : days.find(day => day.date === today)?.date || days[0]?.date || '')
+  }, [days])
 
   useEffect(() => {
     fbGet('hr/attendanceSettings/default')
@@ -66,14 +88,16 @@ function ShiftRegistration() {
 
   const myByDate = useMemo(() => {
     const map = {}
-    records.filter(record => record.employee_id === user.id).forEach(record => { map[record.work_date] = record })
+    records.filter(record => record.employee_id === user.id).forEach(record => {
+      map[record.work_date] = [...(map[record.work_date] || []), record]
+    })
     return map
   }, [records, user.id])
 
-  // Ô chọn ca mặc định theo dữ liệu đã đăng ký; người dùng chỉnh thì ghi đè.
+  // Giữ nhiều ca đã đăng ký cho từng ngày; ca đã duyệt luôn được giữ lại.
   useEffect(() => {
     const next = {}
-    days.forEach(({ date }) => { next[date] = myByDate[date]?.shift_id || '' })
+    days.forEach(({ date }) => { next[date] = (myByDate[date] || []).map(record => record.shift_id) })
     setSelections(next)
   }, [days, myByDate])
 
@@ -127,17 +151,54 @@ function ShiftRegistration() {
     const grouped = new Map()
     records.forEach(record => {
       if (query && !record.employee_name.toLocaleLowerCase('vi').includes(query)) return
-      if (!grouped.has(record.employee_id)) grouped.set(record.employee_id, { name: record.employee_name, byDate: {} })
-      grouped.get(record.employee_id).byDate[record.work_date] = record
+      if (!grouped.has(record.employee_id)) grouped.set(record.employee_id, { id: record.employee_id, name: record.employee_name, byDate: {} })
+      const row = grouped.get(record.employee_id)
+      row.byDate[record.work_date] = [...(row.byDate[record.work_date] || []), record]
     })
     return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name, 'vi'))
   }, [records, search])
 
   const pendingIds = useMemo(
-    () => employeeRows.flatMap(row => Object.values(row.byDate)).filter(record => record.status === 'pending').map(record => record.id),
+    () => employeeRows.flatMap(row => Object.values(row.byDate).flat()).filter(record => record.status === 'pending').map(record => record.id),
     [employeeRows]
   )
   const selectedPending = pendingIds.filter(id => selectedIds.has(id))
+
+  const assignmentRecords = useMemo(() => records.filter(record =>
+    record.employee_id === assignmentEmployeeId && record.work_date === assignmentDate
+  ), [records, assignmentEmployeeId, assignmentDate])
+  const approvedShiftIds = useMemo(() => assignmentRecords
+    .filter(record => record.status === 'approved')
+    .map(record => record.shift_id), [assignmentRecords])
+  useEffect(() => { setAssignmentShiftIds(approvedShiftIds) }, [approvedShiftIds])
+  const visibleEmployees = useMemo(() => {
+    const query = employeeSearch.trim().toLocaleLowerCase('vi')
+    return query ? employees.filter(employee =>
+      `${employee.name} ${employee.employee_id || ''}`.toLocaleLowerCase('vi').includes(query)
+    ) : employees
+  }, [employees, employeeSearch])
+  const newAssignmentShiftIds = assignmentShiftIds.filter(id => !approvedShiftIds.includes(id))
+
+  const assign = async event => {
+    event.preventDefault()
+    if (assigning || !newAssignmentShiftIds.length) return
+    setAssigning(true)
+    setError('')
+    setNotice('')
+    try {
+      await assignEmployeeShifts({
+        employeeId: assignmentEmployeeId,
+        workDate: assignmentDate,
+        shiftIds: newAssignmentShiftIds
+      })
+      setNotice(`Đã gán và duyệt ${newAssignmentShiftIds.length} ca cho ${employees.find(employee => employee.id === assignmentEmployeeId)?.name || 'nhân viên'}.`)
+      await reload()
+    } catch (requestError) {
+      setError(requestError.message || 'Không gán được ca cho nhân viên.')
+    } finally {
+      setAssigning(false)
+    }
+  }
 
   const toggleId = id => setSelectedIds(current => {
     const next = new Set(current)
@@ -150,7 +211,7 @@ function ShiftRegistration() {
     <header className="shift-reg-header">
       <div>
         <h1>Đăng ký ca làm việc</h1>
-        <p>Chọn ca cho từng ngày trong tuần, gửi để HR duyệt.</p>
+        <p>Chọn một hoặc nhiều ca cho từng ngày trong tuần; ca đêm được tính công vào ngày hôm sau.</p>
       </div>
       <div className="shift-reg-week" role="group" aria-label="Chọn tuần">
         <button type="button" className="btn" onClick={() => changeWeek(-1)} aria-label="Tuần trước"><i className="fas fa-chevron-left" aria-hidden="true" /></button>
@@ -163,29 +224,47 @@ function ShiftRegistration() {
     {error && <div className="shift-reg-message is-error" role="alert">{error}</div>}
     {notice && <div className="shift-reg-message is-success" role="status">{notice}</div>}
 
-    <form className="shift-reg-card" onSubmit={save}>
+    {!canAssign && <form className="shift-reg-card" onSubmit={save}>
       <h2>Ca của tôi</h2>
       <div className="shift-reg-table-wrap">
         <table>
           <thead><tr><th scope="col">Ngày</th><th scope="col">Ca đăng ký</th><th scope="col">Trạng thái</th></tr></thead>
           <tbody>{days.map(day => {
-            const existing = myByDate[day.date]
-            const locked = existing?.status === 'approved'
+            const existing = myByDate[day.date] || []
             return <tr key={day.date}>
               <td data-label="Ngày">{day.label} · {formatShortDate(day.date)}</td>
               <td data-label="Ca đăng ký">
-                <select
-                  value={selections[day.date] || ''}
-                  disabled={locked || loading}
-                  onChange={event => setSelections(current => ({ ...current, [day.date]: event.target.value }))}
-                  aria-label={`Ca ngày ${day.label} ${formatShortDate(day.date)}`}
-                >
-                  <option value="">— Chưa đăng ký —</option>
-                  {options.map(option => <option key={option.id} value={option.id}>{describeShift(option)}</option>)}
-                </select>
+                <div className="shift-reg-options" aria-label={`Ca ngày ${day.label} ${formatShortDate(day.date)}`}>
+                  {options.map(option => {
+                    const existingShift = (myByDate[day.date] || []).find(record => record.shift_id === option.id)
+                    const checked = (selections[day.date] || []).includes(option.id) || existingShift?.status === 'approved'
+                    const hasApprovedWorkShift = (myByDate[day.date] || []).some(record => record.status === 'approved' && record.shift_id !== 'off')
+                    const hasApprovedDayOff = (myByDate[day.date] || []).some(record => record.status === 'approved' && record.shift_id === 'off')
+                    return <label key={option.id} className="shift-reg-option">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={loading || existingShift?.status === 'approved' || (option.id === 'off' && hasApprovedWorkShift) || (option.id !== 'off' && hasApprovedDayOff)}
+                        onChange={event => setSelections(current => {
+                          const selected = new Set(current[day.date] || [])
+                          if (event.target.checked) {
+                            if (option.id === 'off') selected.clear()
+                            else selected.delete('off')
+                            selected.add(option.id)
+                          }
+                          else selected.delete(option.id)
+                          return { ...current, [day.date]: [...selected] }
+                        })}
+                      />
+                      <span>{describeShift(option)}</span>
+                      {existingShift && <span className={`shift-reg-status is-${existingShift.status}`}>{SHIFT_STATUS_LABELS[existingShift.status]}</span>}
+                    </label>
+                  })}
+                  {options.length === 0 && <span>Chưa có ca được cấu hình.</span>}
+                </div>
               </td>
-              <td data-label="Trạng thái">{existing
-                ? <span className={`shift-reg-status is-${existing.status}`}>{SHIFT_STATUS_LABELS[existing.status]}</span>
+              <td data-label="Trạng thái">{existing.length
+                ? <div className="shift-reg-status-list">{existing.map(record => <span key={record.id} className={`shift-reg-status is-${record.status}`}>{record.shift_name}: {SHIFT_STATUS_LABELS[record.status]}</span>)}</div>
                 : '—'}</td>
             </tr>
           })}</tbody>
@@ -196,7 +275,57 @@ function ShiftRegistration() {
           {saving ? 'Đang gửi...' : 'Gửi đăng ký'}
         </button>
       </div>
-    </form>
+    </form>}
+
+    {canAssign && <form className="shift-reg-card shift-reg-assignment" onSubmit={assign}>
+      <div><h2>Admin gán ca cho nhân viên</h2><p>Ca được duyệt ngay sau khi gán.</p></div>
+      <div className="shift-reg-assignment__fields">
+        <label>Tìm nhân viên
+          <input type="search" value={employeeSearch} onChange={event => setEmployeeSearch(event.target.value)} placeholder="Tên hoặc mã nhân viên" />
+        </label>
+        <label>Nhân viên
+          <select required value={assignmentEmployeeId} onChange={event => setAssignmentEmployeeId(event.target.value)}>
+            <option value="">Chọn nhân viên</option>
+            {visibleEmployees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}{employee.employee_id ? ` · ${employee.employee_id}` : ''}</option>)}
+            {assignmentEmployeeId && !visibleEmployees.some(employee => employee.id === assignmentEmployeeId) &&
+              <option value={assignmentEmployeeId}>{employees.find(employee => employee.id === assignmentEmployeeId)?.name || 'Nhân viên đã chọn'}</option>}
+          </select>
+        </label>
+        <label>Ngày trong tuần đang xem
+          <select required value={assignmentDate} onChange={event => setAssignmentDate(event.target.value)}>
+            {days.map(day => <option key={day.date} value={day.date}>{day.label} · {formatShortDate(day.date)}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="shift-reg-assignment__options">
+        {options.map(option => {
+          const approved = approvedShiftIds.includes(option.id)
+          const hasApprovedWork = approvedShiftIds.some(id => id !== 'off')
+          const hasApprovedOff = approvedShiftIds.includes('off')
+          return <label key={option.id} className="shift-reg-option">
+            <input type="checkbox" checked={assignmentShiftIds.includes(option.id)}
+              disabled={!assignmentEmployeeId || approved || (option.id === 'off' && hasApprovedWork) || (option.id !== 'off' && hasApprovedOff)}
+              onChange={event => setAssignmentShiftIds(current => {
+                const next = new Set(current)
+                if (event.target.checked) {
+                  if (option.id === 'off') next.clear()
+                  else next.delete('off')
+                  next.add(option.id)
+                } else next.delete(option.id)
+                return [...next]
+              })} />
+            <span>{describeShift(option)}</span>
+            {approved && <span className="shift-reg-status is-approved">Đã duyệt</span>}
+            {!approved && assignmentRecords.some(record => record.shift_id === option.id && record.status === 'pending') &&
+              <span className="shift-reg-status is-pending">Chờ duyệt</span>}
+          </label>
+        })}
+      </div>
+      <div className="shift-reg-actions"><button type="submit" className="btn btn-primary"
+        disabled={assigning || loading || !assignmentEmployeeId || !assignmentDate || !newAssignmentShiftIds.length}>
+        {assigning ? 'Đang gán...' : 'Gán và duyệt ca'}
+      </button></div>
+    </form>}
 
     {canApprove && <section className="shift-reg-card">
       <div className="shift-reg-list-head">
@@ -224,20 +353,20 @@ function ShiftRegistration() {
             <th scope="col">Nhân sự</th>
             {days.map(day => <th key={day.date} scope="col">{day.label}<small>{formatShortDate(day.date)}</small></th>)}
           </tr></thead>
-          <tbody>{employeeRows.map(row => <tr key={row.name}>
+          <tbody>{employeeRows.map(row => <tr key={row.id}>
             <th scope="row">{row.name}</th>
             {days.map(day => {
-              const record = row.byDate[day.date]
-              return <td key={day.date} data-label={`${day.label} ${formatShortDate(day.date)}`}>{record ? <div className="shift-reg-cell">
+              const dateRecords = row.byDate[day.date] || []
+              return <td key={day.date} data-label={`${day.label} ${formatShortDate(day.date)}`}>{dateRecords.length ? dateRecords.map(record => <div className="shift-reg-cell" key={record.id}>
                 {record.status === 'pending' && <input
                   type="checkbox"
                   checked={selectedIds.has(record.id)}
                   onChange={() => toggleId(record.id)}
-                  aria-label={`Chọn ca ${row.name} ${day.label}`}
+                  aria-label={`Chọn ca ${row.name} ${record.shift_name} ${day.label}`}
                 />}
                 <span>{record.shift_name}</span>
                 <span className={`shift-reg-status is-${record.status}`}>{SHIFT_STATUS_LABELS[record.status]}</span>
-              </div> : '—'}</td>
+              </div>) : '—'}</td>
             })}
           </tr>)}</tbody>
         </table>

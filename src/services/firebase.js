@@ -325,7 +325,10 @@ export const fbGetAttendanceByEmployee = async (employee = {}) => {
   const rows = new Map()
   const addQueryResults = results => results.forEach(({ data, error }) => {
     if (error) throw error
-    ;(data || []).forEach(row => rows.set(row.id, row))
+    ;(data || []).forEach(row => {
+      const linkedId = String(row.data?.employeeId || '').trim()
+      if (!linkedId || !employeeId || linkedId === employeeId) rows.set(row.id, row)
+    })
   })
   if (employeeId) {
     const pageSize = 1000
@@ -371,7 +374,8 @@ export const fbGetAttendanceByEmployee = async (employee = {}) => {
       candidateRows.flat().forEach(row => {
         const data = row.data || {}
         const candidateNames = nameFields.map(field => data[field])
-        if (candidateNames.some(name => matchesAttendanceName(name, employeeName))) {
+        if ((!data.employeeId || !employeeId || String(data.employeeId) === employeeId)
+          && candidateNames.some(name => matchesAttendanceName(name, employeeName))) {
           rows.set(row.id, row)
         }
       })
@@ -427,6 +431,22 @@ export const fbGetAttendanceLogsByMonth = async (month) => {
     out[logicalId] = row.data || {}
   })
   return out
+}
+
+export const fbGetAttendanceLogsForWorkMonth = async (month) => {
+  const period = String(month || '').trim()
+  if (!/^\d{4}-\d{2}$/.test(period)) return null
+
+  const [year, monthNumber] = period.split('-').map(Number)
+  const previousDate = new Date(Date.UTC(year, monthNumber - 1, 0)).toISOString().slice(0, 10)
+  const [monthLogs, previousMonthLogs] = await Promise.all([
+    fbGetAttendanceLogsByMonth(period),
+    fbGetAttendanceLogsByMonth(previousDate.slice(0, 7))
+  ])
+  const previousDayLogs = Object.fromEntries(
+    Object.entries(previousMonthLogs || {}).filter(([, log]) => String(log.date || '').slice(0, 10) === previousDate)
+  )
+  return { ...previousDayLogs, ...(monthLogs || {}) }
 }
 
 /** List logical ids in a collection without loading full JSON payloads. */

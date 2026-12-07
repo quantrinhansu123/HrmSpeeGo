@@ -177,6 +177,28 @@ const shiftFromConfiguration = (shift, settings) => {
     : null
 }
 
+const nearestConfiguredShift = (checkIn, settings) => {
+  const checkInMinutes = attendanceTimeToMinutes(checkIn)
+  if (checkInMinutes === null) return null
+
+  const configured = normalizeAttendanceShiftSettings(settings).shifts
+  const nearest = Object.values(configured)
+    .map(shift => {
+      const startMinutes = attendanceTimeToMinutes(shift.standardCheckIn)
+      return {
+        shift,
+        distance: startMinutes === null ? Infinity : Math.min(
+          Math.abs(checkInMinutes - startMinutes),
+          24 * 60 - Math.abs(checkInMinutes - startMinutes)
+        )
+      }
+    })
+    .filter(item => Number.isFinite(item.distance))
+    .sort((left, right) => left.distance - right.distance)[0]
+
+  return nearest ? shiftFromConfiguration(nearest.shift.id, settings) : null
+}
+
 const configuredShiftFromName = (value, settings) => {
   const normalizedName = normalizeString(value)
   if (!normalizedName) return null
@@ -264,18 +286,17 @@ const employeeIsSale = (employee, log) => {
 
   if (!isSaleRole) return false
 
-  const checkIn = firstValue(log?.vao, log?.checkIn)
-  if (checkIn) {
-    const mins = attendanceTimeToMinutes(checkIn)
-    if (mins !== null && mins >= 6 * 60 + 30) {
-      return false
-    }
-  }
-
   return true
 }
 
 export const resolveAttendanceShift = (employee = {}, log = {}, settings = {}) => {
+  employee = employee && typeof employee === 'object' ? employee : {}
+  log = log && typeof log === 'object' ? log : {}
+  // A punch belongs to the shift explicitly stored with that attendance row.
+  // In particular, the registered shift id must win over a role-based fallback.
+  const logShiftId = configuredShiftFromName(log.shiftId, settings)
+  if (logShiftId) return logShiftId
+
   const employeeStart = normalizeTime(firstValue(
     employee.standardCheckIn,
     employee.shiftStart,
@@ -340,22 +361,24 @@ export const resolveAttendanceShift = (employee = {}, log = {}, settings = {}) =
     }, name, settings)
   }
 
+  // Names may be cached from an earlier import; only ids/ranges pin a shift.
+  const nearestShift = nearestConfiguredShift(firstValue(log.vao, log.checkIn), settings)
+  if (nearestShift) return nearestShift
+
+  const logConfiguredShift = [log.shiftName, log.tenCa]
+    .map(value => configuredShiftFromName(value, settings))
+    .find(Boolean)
+  if (logConfiguredShift) return logConfiguredShift
+
+  if (employeeIsSale(employee, log)) {
+    return configuredShiftFromName('Ca Sáng Sale', settings) || SALE_ATTENDANCE_SHIFT
+  }
+
   const employeeConfiguredShift = configuredShiftFromName(
     firstValue(...employeeShiftFields(employee)),
     settings
   )
-  const logConfiguredShift = configuredShiftFromName(
-    firstValue(log.shiftName, log.tenCa),
-    settings
-  )
-
-  // Dữ liệu cũ thường gán "Ca full/Ca ngày" cho mọi người; bộ phận Sale vẫn phải
-  // dùng ca Sale. Tên ca Sale rõ ràng trong hồ sơ hoặc log luôn được nhận diện.
-  if (employeeIsSale(employee, log)) {
-    return configuredShiftFromName('Ca Sáng Sale', settings) || SALE_ATTENDANCE_SHIFT
-  }
   if (employeeConfiguredShift) return employeeConfiguredShift
-  if (logConfiguredShift) return logConfiguredShift
 
   return shiftFromConfiguration(ATTENDANCE_SHIFT_IDS.ADMINISTRATIVE, settings) || DEFAULT_ATTENDANCE_SHIFT
 }
@@ -401,7 +424,11 @@ export const calculateAttendanceTiming = ({
   checkOut,
   attendanceSettings = {}
 } = {}) => {
-  const shift = resolveAttendanceShift(employee, log, attendanceSettings)
+  log = log && typeof log === 'object' ? log : {}
+  const shift = resolveAttendanceShift(employee, {
+    ...log,
+    vao: firstValue(checkIn, log.vao, log.checkIn)
+  }, attendanceSettings)
   const actualCheckIn = firstValue(checkIn, log.vao, log.checkIn)
   const actualCheckOut = firstValue(checkOut, log.ra, log.checkOut)
   const checkInMinutes = attendanceTimeToMinutes(actualCheckIn)
@@ -418,6 +445,10 @@ export const calculateAttendanceTiming = ({
   const adjustedShiftEndMinutes = overnightShift
     ? shiftEndMinutes + 24 * 60
     : shiftEndMinutes
+  const adjustedCheckInMinutes =
+    overnightShift && checkInMinutes !== null && checkInMinutes <= shiftEndMinutes
+      ? checkInMinutes + 24 * 60
+      : checkInMinutes
   const adjustedCheckOutMinutes =
     overnightShift && checkOutMinutes !== null && checkOutMinutes < shiftStartMinutes
       ? checkOutMinutes + 24 * 60
@@ -465,7 +496,7 @@ export const calculateAttendanceTiming = ({
     hasCheckOut: checkOutMinutes !== null,
     lateMinutes: checkInMinutes === null
       ? null
-      : Math.max(0, checkInMinutes - effectiveStartMinutes),
+      : Math.max(0, adjustedCheckInMinutes - effectiveStartMinutes),
     earlyMinutes: adjustedCheckOutMinutes === null
       ? null
       : Math.max(0, effectiveEndMinutes - adjustedCheckOutMinutes)

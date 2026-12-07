@@ -9,6 +9,33 @@ import {
   resolveAttendanceShift
 } from './attendanceShift.js'
 
+test('re-detects a shift from check-in despite a previously saved shift name', () => {
+  const log = applyCalculatedAttendanceTiming({
+    vao: '08:18', ra: '17:30', shiftName: 'Ca Sáng Sale', tenCa: 'Ca Sáng Sale'
+  }, { position: 'Sale' })
+  assert.equal(resolveAttendanceShift({}, log).name, 'Ca Hành chính')
+  assert.equal(log.shiftName, 'Ca Sáng Sale', 'keep the source name used in import record keys')
+  assert.equal(log.lateMinutes, 0)
+  assert.equal(log.earlyMinutes, 0)
+  assert.equal(resolveAttendanceShift({}, { ...log, shiftId: 'saleMorning' }).start, '04:00')
+})
+
+test('finds the nearest shift across midnight', () => {
+  const settings = { shifts: { night: {
+    name: 'Ca đêm', standardCheckIn: '00:30', standardCheckOut: '08:30'
+  } } }
+  assert.equal(resolveAttendanceShift({}, { vao: '23:55' }, settings).name, 'Ca đêm')
+})
+
+test('ca đêm đi vào sau nửa đêm vẫn tính muộn từ đầu ca tối hôm trước', () => {
+  const result = calculateAttendanceTiming({
+    log: { standardCheckIn: '22:00', standardCheckOut: '06:00' },
+    checkIn: '01:00', checkOut: '05:30'
+  })
+  assert.equal(result.lateMinutes, 180)
+  assert.equal(result.earlyMinutes, 30)
+})
+
 test('uses the normal morning shift for a non-Sale employee', () => {
   const result = calculateAttendanceTiming({
     employee: { position: 'HR', shift: 'Ca ngày' },
@@ -20,6 +47,16 @@ test('uses the normal morning shift for a non-Sale employee', () => {
   assert.equal(result.shift.end, '17:30')
   assert.equal(result.lateMinutes, 15)
   assert.equal(result.earlyMinutes, 10)
+})
+
+test('calculates history timing when an admin has no employee profile for the log', () => {
+  const result = applyCalculatedAttendanceTiming(
+    { vao: '08:18', ra: '17:30', source: 'employee-online' },
+    null
+  )
+  assert.equal(result.shiftName, 'Ca Hành chính')
+  assert.equal(result.lateMinutes, 0)
+  assert.equal(result.earlyMinutes, 0)
 })
 
 test('uses 04:00-13:30 for an employee identified as Sale', () => {
@@ -96,6 +133,55 @@ test('prefers an explicit time range stored in the employee shift', () => {
     resolveAttendanceShift({ shift: 'Ca riêng 07:15 - 16:45', position: 'Sale' }),
     { name: 'Ca riêng 07:15 - 16:45', start: '07:15', end: '16:45' }
   )
+})
+
+test('assigns Sale punches to the closest configured shift at 05:55 and 08:18', () => {
+  const attendanceSettings = normalizeAttendanceShiftSettings({
+    shifts: {
+      administrative: {
+        name: 'Ca 6h',
+        standardCheckIn: '06:00',
+        standardCheckOut: '14:00'
+      },
+      saleMorning: {
+        name: 'Ca 4h',
+        standardCheckIn: '04:00',
+        standardCheckOut: '13:30'
+      },
+      lateMorning: {
+        name: 'Ca 8h',
+        standardCheckIn: '08:00',
+        standardCheckOut: '16:00'
+      }
+    }
+  })
+  const employee = { position: 'Sale', shift: 'Ca ngày' }
+  const early = calculateAttendanceTiming({ employee, checkIn: '05:55', attendanceSettings })
+  const later = calculateAttendanceTiming({ employee, checkIn: '08:18', attendanceSettings })
+
+  assert.equal(early.shift.start, '06:00')
+  assert.equal(early.lateMinutes, 0)
+  assert.equal(later.shift.start, '08:00')
+  assert.equal(later.lateMinutes, 18)
+
+  const nonSale = calculateAttendanceTiming({
+    employee: { position: 'HR', shift: 'Ca ngày' },
+    checkIn: '08:18',
+    attendanceSettings
+  })
+  assert.equal(nonSale.shift.start, '08:00')
+  assert.equal(nonSale.lateMinutes, 18)
+})
+
+test('uses the shift id stored on the attendance row before the employee fallback', () => {
+  const result = calculateAttendanceTiming({
+    employee: { shift: 'Ca Hành chính', position: 'HR' },
+    log: { shiftId: 'saleMorning' },
+    checkIn: '08:18'
+  })
+
+  assert.equal(result.shift.start, '04:00')
+  assert.equal(result.lateMinutes, 258)
 })
 
 test('keeps actual punch strings while replacing incorrect source penalties', () => {

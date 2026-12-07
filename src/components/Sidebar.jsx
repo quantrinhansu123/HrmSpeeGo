@@ -12,15 +12,15 @@ function Sidebar({ open = false, onNavigate = () => {} }) {
 
   const primaryStaffItems = [
     { path: '/approvals', icon: 'fas fa-stamp', label: 'Đề xuất' },
+    ...(['admin', 'hr', 'manager'].includes(String(user?.role || '').toLowerCase()) ? [{ path: '/yeu-cau-dieu-chinh-cong', icon: 'fas fa-clock-rotate-left', label: 'Duyệt điều chỉnh công' }] : []),
     { path: '/employees', icon: 'fas fa-users', label: 'Hồ sơ nhân sự' },
     { path: '/giay-to-cong-ty', icon: 'fas fa-folder-open', label: 'Giấy tờ công ty' },
-    { path: '/cham-cong-online', icon: 'fas fa-camera', label: 'Chấm công online' },
+    ...(user?.role === 'admin' ? [] : [{ path: '/cham-cong-online', icon: 'fas fa-camera', label: 'Chấm công online' }]),
     { path: '/lich-su-cham-cong', icon: 'fas fa-clock-rotate-left', label: 'Lịch sử chấm công' },
-    { path: '/bang-phat', icon: 'fas fa-file-invoice-dollar', label: 'Bảng phạt' },
+    { path: '/bang-phat', icon: 'fas fa-clipboard-check', label: 'Điểm chuyên cần' },
     { path: '/bang-cong-preview', icon: 'fas fa-calendar-check', label: 'Bảng Công' },
-    { path: '/bang-cong', icon: 'fas fa-user-clock', label: 'Bảng công cá nhân' },
+    ...(user?.role === 'admin' ? [] : [{ path: '/bang-cong', icon: 'fas fa-user-clock', label: 'Bảng công cá nhân' }]),
     ...(user?.role === 'admin' || user?.role === 'hr' ? [{ path: '/bang-phep', icon: 'fas fa-calendar-alt', label: 'Bảng phép' }] : []),
-    { path: '/ngay-nghi-phep', icon: 'fas fa-calendar-minus', label: 'Ngày nghỉ phép' },
     { path: '/dang-ky-ca', icon: 'fas fa-calendar-week', label: 'Đăng ký ca' },
     { path: '/holiday-settings', icon: 'fas fa-cog', label: 'Cài đặt' }
   ]
@@ -37,22 +37,28 @@ function Sidebar({ open = false, onNavigate = () => {} }) {
   const employeeItems = [
     { path: '/approvals', icon: 'fas fa-stamp', label: 'Đề xuất' },
     { path: '/bang-cong', icon: 'fas fa-user-clock', label: 'Bảng công cá nhân' },
-    { path: '/ngay-nghi-phep', icon: 'fas fa-calendar-minus', label: 'Ngày nghỉ phép' },
     { path: '/dang-ky-ca', icon: 'fas fa-calendar-week', label: 'Đăng ký ca' },
     { path: '/cham-cong-online', icon: 'fas fa-camera', label: 'Chấm công online' },
     { path: '/lich-su-cham-cong', icon: 'fas fa-clock-rotate-left', label: 'Lịch sử chấm công' }
   ]
 
   const accountingItems = [
+    { path: '/approvals', icon: 'fas fa-stamp', label: 'Đề xuất' },
     { path: '/bang-cong-preview', icon: 'fas fa-calendar-check', label: 'Bảng Công' },
     { path: '/bang-cong', icon: 'fas fa-user-clock', label: 'Bảng công cá nhân' },
-    { path: '/ngay-nghi-phep', icon: 'fas fa-calendar-minus', label: 'Ngày nghỉ phép' },
     { path: '/holiday-settings', icon: 'fas fa-calendar-day', label: 'Cài đặt chấm công' },
     { path: '/cham-cong-online', icon: 'fas fa-camera', label: 'Chấm công online' },
     { path: '/lich-su-cham-cong', icon: 'fas fa-clock-rotate-left', label: 'Lịch sử chấm công' }
   ]
 
   const accountingOnly = isAccountingUser(user) && !isCoreStaffUser(user)
+  const staffGroups = [
+    { label: 'Nhân sự', paths: ['/employees', '/giay-to-cong-ty'] },
+    { label: 'Chấm công', paths: ['/cham-cong-online', '/lich-su-cham-cong', '/bang-cong-preview', '/bang-cong', '/bang-phep', '/dang-ky-ca', '/bang-phat'] },
+    { label: 'Phê duyệt', paths: ['/approvals', '/yeu-cau-dieu-chinh-cong'] },
+    { label: 'Cài đặt', paths: ['/holiday-settings'] }
+  ]
+  const upcomingPaths = ['/dashboard', '/salary', '/competency', '/kpi', '/tasks']
 
   const isActive = (path) =>
     location.pathname === path || location.pathname.startsWith(`${path}/`)
@@ -72,10 +78,12 @@ function Sidebar({ open = false, onNavigate = () => {} }) {
         key={item.path}
         to={item.path}
         className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
+        aria-current={isActive(item.path) ? 'page' : undefined}
         onClick={handleNavClick}
       >
         <i className={item.icon}></i>
         <span>{item.label}</span>
+        {upcomingPaths.includes(item.path) && <small className="nav-coming-soon">Sắp ra mắt</small>}
       </Link>
     ))
 
@@ -93,12 +101,19 @@ function Sidebar({ open = false, onNavigate = () => {} }) {
           renderItems(employeeItems)
         ) : (
           <>
-            <div className="nav-group nav-group--primary">
-              {renderItems(primaryStaffItems)}
-            </div>
+            {staffGroups.map(group => (
+              <section className="nav-group nav-group--primary" key={group.label} aria-label={group.label}>
+                <h2 className="nav-group-title">{group.label}</h2>
+                {renderItems(group.paths.map(path => primaryStaffItems.find(item => item.path === path)).filter(Boolean))}
+              </section>
+            ))}
+            <section className="nav-group" aria-label="Tuyển dụng">
+              {renderItems(secondaryStaffItems.filter(item => !upcomingPaths.includes(item.path)))}
+            </section>
             <div className="nav-group-divider" aria-hidden="true" />
             <div className="nav-group nav-group--secondary">
-              {renderItems(secondaryStaffItems)}
+              <h2 className="nav-group-title">Sắp ra mắt</h2>
+              {renderItems(secondaryStaffItems.filter(item => upcomingPaths.includes(item.path)))}
             </div>
           </>
         )}

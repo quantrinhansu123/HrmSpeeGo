@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { isAccountingUser, isCoreStaffUser } from '../utils/staffAccess'
 import Header from './Header'
 import Sidebar from './Sidebar'
+import TopHorizontalScrollbar from './TopHorizontalScrollbar'
 
 function Layout({ children }) {
   const location = useLocation()
@@ -11,8 +12,10 @@ function Layout({ children }) {
   // Approvals keeps a mobile-first phone layout on small screens, but on desktop
   // it expands to a full-width workspace while still using the main sidebar.
   const isImmersive = location.pathname.startsWith('/approvals')
-  const isEmployee = ['/bang-cong', '/cham-cong-online', '/lich-su-cham-cong', '/ngay-nghi-phep'].includes(location.pathname)
+  const isAttendancePreview = location.pathname === '/bang-cong-preview'
+  const isEmployee = ['/bang-cong', '/cham-cong-online', '/lich-su-cham-cong'].includes(location.pathname)
   const [menuOpen, setMenuOpen] = useState(false)
+  const mainRef = useRef(null)
   const navigate = useNavigate()
   const isStaff = isCoreStaffUser(user)
   const isPersonalAttendance = String(user?.role || '').toLowerCase() === 'user' && !isAccountingUser(user)
@@ -25,9 +28,9 @@ function Layout({ children }) {
   }
   const handleReload = () => window.location.reload()
   const mobileLinks = [
-    { to: '/cham-cong-online', icon: 'fa-camera', label: 'Chấm công' },
+    ...(user?.role === 'admin' ? [] : [{ to: '/cham-cong-online', icon: 'fa-camera', label: 'Chấm công' }]),
     { to: isPersonalAttendance ? '/bang-cong' : '/bang-cong-preview', icon: 'fa-calendar-check', label: 'Bảng công' },
-    ...(isStaff ? [{ to: '/bang-phat', icon: 'fa-file-invoice-dollar', label: 'Bảng phạt' }] : []),
+    ...(isStaff ? [{ to: '/bang-phat', icon: 'fa-clipboard-check', label: 'Điểm chuyên cần' }] : []),
     { to: '/approvals', icon: 'fa-stamp', label: 'Đề xuất' }
   ]
 
@@ -70,8 +73,9 @@ function Layout({ children }) {
       />
       <div className={`container${isImmersive ? ' container--immersive container--approvals' : ''}${isEmployee ? ' container--employee' : ''}`}>
         <Sidebar open={menuOpen} onNavigate={() => setMenuOpen(false)} />
-        <main className="main">
+        <main className="main" ref={mainRef}>
           {children}
+          {!isAttendancePreview && <TopHorizontalScrollbar containerRef={mainRef} position="bottom" />}
         </main>
       </div>
       <nav className="mobile-utility-nav" aria-label="Điều hướng nhanh">

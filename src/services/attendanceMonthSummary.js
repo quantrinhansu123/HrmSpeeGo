@@ -1,6 +1,6 @@
 import {
   fbGet,
-  fbGetAttendanceLogsByMonth,
+  fbGetAttendanceLogsForWorkMonth,
   fbGetEmployeesDirectory,
   fbSet
 } from './firebase'
@@ -29,12 +29,13 @@ export const rebuildAttendanceMonthSummary = async (
     throw new Error('Tháng không hợp lệ. Dùng định dạng YYYY-MM.')
   }
 
-  const [employeeData, logData, nextAdjustments, nextManuals, storedSettings] = await Promise.all([
+  const [employeeData, logData, nextAdjustments, nextManuals, storedSettings, approvalData] = await Promise.all([
     fbGetEmployeesDirectory(companyId),
-    fbGetAttendanceLogsByMonth(period, companyId),
+    fbGetAttendanceLogsForWorkMonth(period),
     fbGet(`hr/attendanceAdjustments/${period}`, companyId),
     fbGet(`hr/manualWorkdays/${period}`, companyId),
-    fbGet('hr/attendanceSettings/default', companyId)
+    fbGet('hr/attendanceSettings/default', companyId),
+    fbGet('hr/approvalRequests', companyId)
   ])
 
   const attendanceSettings = normalizeAttendanceShiftSettings(storedSettings)
@@ -50,7 +51,8 @@ export const rebuildAttendanceMonthSummary = async (
     month: period,
     attendanceAdjustments: nextAdjustments || {},
     manualWorkdays: nextManuals || {},
-    attendanceSettings
+    attendanceSettings,
+    approvalRequests: Object.values(approvalData || {})
   })
   const validEmpIds = new Set(employeeList.map(employee => String(employee.id)))
   const filteredSummaryRows = summaryRows.filter(row => validEmpIds.has(String(row.employeeId)))
@@ -75,13 +77,25 @@ export const rebuildAttendanceMonthSummary = async (
     )
   } catch (penaltyError) {
     console.warn('Đã lưu bảng công nhưng chưa đồng bộ được Bảng phạt:', penaltyError)
+    snapshot.penaltySyncError = penaltyError.message || String(penaltyError)
   }
 
   return snapshot
 }
 
 export const rebuildAttendanceMonthSummaryForDate = async (dateValue, options = {}) => {
-  const period = String(dateValue || '').slice(0, 7)
+  const date = String(dateValue || '').slice(0, 10)
+  const period = date.slice(0, 7)
   if (!/^\d{4}-\d{2}$/.test(period)) return null
-  return rebuildAttendanceMonthSummary(period, options)
+  const snapshot = await rebuildAttendanceMonthSummary(period, options)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return snapshot
+  const nextDate = new Date(`${date}T00:00:00.000Z`)
+  if (Number.isNaN(nextDate.getTime()) || nextDate.toISOString().slice(0, 10) !== date) return snapshot
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1)
+  const nextPeriod = nextDate.toISOString().slice(0, 7)
+  if (nextPeriod !== period) {
+    // Ca bắt đầu ngày cuối tháng được chuyển sang bảng công tháng kế tiếp.
+    await rebuildAttendanceMonthSummary(nextPeriod, options)
+  }
+  return snapshot
 }

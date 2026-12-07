@@ -1,3 +1,5 @@
+import { buildAttendancePointEvents, isAttendancePointsMonth, mergeAttendancePointEvents } from './attendancePoints.js'
+
 export const DEFAULT_PENALTY_CATEGORIES = [
   { key: 'late_under_30', label: 'Muộn/sớm tổng <30p', amount: 50000 },
   { key: 'late_over_30', label: 'Muộn/sớm tổng ≥30p', amount: 100000 },
@@ -79,6 +81,7 @@ export const createEmptyPenaltyRow = (monthValue = '', categories = DEFAULT_PENA
 
 export const normalizePenaltyRows = (rows = []) =>
   (rows || []).map((row, index) => ({
+    ...row,
     id: row.id || `p-legacy-${index}-${String(row.date || '')}-${String(row.employeeId || row.employeeName || '')}`,
     date: String(row.date || '').slice(0, 10),
     employeeId: row.employeeId || '',
@@ -121,7 +124,7 @@ export const collectLateEarlyOccurrences = (summaryRow = {}) => {
     : new Map(Object.entries(summaryRow.days || {}))
   const events = []
   days.forEach((day, date) => {
-    if (!day) return
+    if (!day || day.lateEarlyApproved) return
     const lateMinutes = Number(day.lateMinutes || 0)
     const earlyMinutes = Number(day.earlyMinutes || 0)
     if (day.late && lateMinutes > 0) {
@@ -187,15 +190,13 @@ export const buildPenaltyDetailRows = (summaryRows = [], categories = DEFAULT_PE
   const details = []
 
   summaryRows.forEach(row => {
+    if (isAttendancePointsMonth(row.month)) {
+      details.push(...buildAttendancePointEvents([row]))
+      return
+    }
     const employeeName = row.employeeName || row.employeeCode || row.employeeId || ''
     const employeeId = row.employeeId || ''
     const employeeCode = row.employeeCode || ''
-    const month = String(row.month || '').slice(0, 7) ||
-      (() => {
-        const days = row.days instanceof Map ? [...row.days.keys()] : Object.keys(row.days || {})
-        return String(days[0] || '').slice(0, 7)
-      })()
-
     const lateEarlyEvents = collectLateEarlyOccurrences(row)
     const lateEarlyPenalty = evaluateMonthlyLateEarlyPenalty(lateEarlyEvents, categories)
     if (lateEarlyPenalty.applies && lateEarlyPenalty.category) {
@@ -203,7 +204,7 @@ export const buildPenaltyDetailRows = (summaryRows = [], categories = DEFAULT_PE
         employeeId,
         employeeCode,
         employeeName,
-        date: month ? `${month}-01` : (lateEarlyEvents[0]?.date || ''),
+        date: lateEarlyEvents[0].date,
         suffix: 'late-early-month',
         category: lateEarlyPenalty.category,
         content: lateEarlyPenalty.content
@@ -249,6 +250,9 @@ export const buildPenaltyDetailRows = (summaryRows = [], categories = DEFAULT_PE
 
 /** Giữ dòng phạt nhập tay; thay toàn bộ dòng auto bằng dữ liệu từ bảng công. */
 export const mergeAutoPenaltiesWithManual = (existingRows = [], autoRows = []) => {
+  if (autoRows.some(row => row.policyVersion === 'points-v0.4') || existingRows.some(row => row.policyVersion === 'points-v0.4')) {
+    return mergeAttendancePointEvents(existingRows, autoRows)
+  }
   const manual = normalizePenaltyRows(existingRows).filter(row => row.source !== 'auto')
   return [...manual, ...normalizePenaltyRows(autoRows)]
 }
@@ -262,6 +266,13 @@ export const applyPenaltyAmountsToSummaryRows = (summaryRows = [], categories = 
   const absenceAmount = Number(findCategory(list, 'unapproved_absence')?.amount || 0)
 
   return (summaryRows || []).map(row => {
+    if (isAttendancePointsMonth(row.month)) {
+      return {
+        ...row, lateUnder30Fine: 0, lateOver30Fine: 0, lateFine: 0, earlyFine: 0,
+        missingPunchFine: 0, unapprovedAbsenceFine: 0, totalFine: 0,
+        lateEarlyPenaltyNote: 'Chuyên cần theo điểm từ 11/2026; đối soát tại Bảng điểm chuyên cần.'
+      }
+    }
     const events = collectLateEarlyOccurrences(row)
     const lateEarly = evaluateMonthlyLateEarlyPenalty(events, list)
     const missingPunchCount = Number(row.missingPunchCount || 0)

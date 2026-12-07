@@ -1,6 +1,73 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildAttendanceSummary, summarizeAttendanceDay } from './attendanceSummary.js'
+import { attendancePunchPairs, buildAttendanceSummary, hydrateAttendanceSummaryRows, serializeAttendanceSummaryRows, summarizeAttendanceDay } from './attendanceSummary.js'
+
+test('saved details preserve all pairs from multiple logs, including an incomplete pair', () => {
+  const rows = buildAttendanceSummary({
+    attendanceLogs: [
+      { employeeId: 'worker', date: '2026-08-01', punches: ['08:30', '12:00', '13:00', '17:30'] },
+      { employeeId: 'worker', date: '2026-08-01', punchPairs: [{ checkIn: '18:00', checkOut: '' }] }
+    ],
+    employees: [{ id: 'worker', name: 'Worker' }], month: '2026-08'
+  })
+  const saved = JSON.parse(JSON.stringify(serializeAttendanceSummaryRows(rows)))
+  const day = hydrateAttendanceSummaryRows(saved)[0].days.get('2026-08-01')
+  const pairs = day.logs.flatMap(attendancePunchPairs)
+  assert.deepEqual(pairs.map(pair => [pair.checkIn, pair.checkOut]), [
+    ['08:30', '12:00'], ['13:00', '17:30'], ['18:00', '']
+  ])
+  assert.deepEqual(attendancePunchPairs({ syntheticPunch: true, vao: '08:30', ra: '17:30' }), [])
+  assert.deepEqual(attendancePunchPairs({ vao: '08:30', ra: '17:30' }), [{ checkIn: '08:30', checkOut: '17:30' }])
+})
+
+test('rebuilding resolves a saved name from actual check-in, including logs with pairs', () => {
+  for (const punches of [{ vao: '08:18', ra: '17:30' }, {
+    punchPairs: [{ checkIn: '08:18', checkOut: '17:30', shiftName: 'Ca Sáng Sale', lateMinutes: 258 }]
+  }]) {
+    const day = summarizeAttendanceDay([{ ...punches, shiftName: 'Ca Sáng Sale' }], { position: 'Sale' })
+    assert.equal(day.standardCheckIn, '08:30')
+    assert.equal(day.shiftName, 'Ca Hành chính')
+    assert.equal(day.lateMinutes, 0)
+    assert.equal(day.earlyMinutes, 0)
+  }
+})
+
+test('keeps the registered shift and its saved pair penalties', () => {
+  const day = summarizeAttendanceDay([{
+    punchPairs: [{ checkIn: '08:18', checkOut: '13:30', shiftId: 'saleMorning', lateMinutes: 7 }]
+  }])
+  assert.equal(day.shiftName, 'Ca Sáng Sale')
+  assert.equal(day.lateMinutes, 7)
+})
+
+test('tổng hợp ca đêm vào ngày hôm sau, kể cả qua cuối tháng', () => {
+  const rows = buildAttendanceSummary({
+    month: '2026-11',
+    employees: [{ id: 'night', name: 'Ca đêm' }],
+    attendanceSettings: { shifts: { night: {
+      name: 'Ca đêm', standardCheckIn: '20:00', standardCheckOut: '04:30',
+      splitShift: {
+        enabled: true,
+        morning: { start: '20:00', end: '00:00', workdays: 0.5 },
+        afternoon: { start: '00:30', end: '04:30', workdays: 0.5 }
+      }
+    } } },
+    attendanceLogs: [{
+      employeeId: 'night', date: '2026-10-31', shiftId: 'night', shiftName: 'Ca đêm',
+      standardCheckIn: '20:00', standardCheckOut: '04:30',
+      punchPairs: [
+        { checkIn: '20:00', checkOut: '00:00', lateMinutes: 0, earlyMinutes: 0 },
+        { checkIn: '00:30', checkOut: '04:30', lateMinutes: 0, earlyMinutes: 0 }
+      ]
+    }]
+  })
+  const day = rows[0].days.get('2026-11-01')
+  assert.equal(day.hours, 8)
+  assert.equal(day.workdays, 1)
+  assert.equal(day.checkIn, '20:00')
+  assert.equal(day.checkOut, '04:30')
+  assert.equal(rows[0].days.has('2026-10-31'), false)
+})
 
 test('tổng hợp giữ bộ phận chi tiết của Excel dù hồ sơ HR thuộc nhóm rộng', () => {
   const rows = buildAttendanceSummary({
@@ -47,6 +114,41 @@ test('keeps an unmatched source employee and recalculates punches by actual minu
   assert.equal(rows[0].workdays, 1)
   assert.equal(rows[0].days.get('2026-08-01').hours, 8)
 })
+
+test('selects the nearest configured shift and recalculates work for 05:55 and 08:18 punches', () => {
+  const attendanceSettings = {
+    standardWorkMinutes: 480,
+    shifts: {
+      administrative: { name: 'Ca 6h', standardCheckIn: '06:00', standardCheckOut: '14:00' },
+      saleMorning: { name: 'Ca 4h', standardCheckIn: '04:00', standardCheckOut: '13:30' },
+      lateMorning: { name: 'Ca 8h', standardCheckIn: '08:00', standardCheckOut: '16:00' }
+    }
+  }
+  const rows = buildAttendanceSummary({
+    attendanceLogs: [
+      { employeeId: 'early', date: '2026-08-02', vao: '05:55', ra: '14:00' },
+      { employeeId: 'late', date: '2026-08-02', vao: '08:18', ra: '14:00' }
+    ],
+    employees: [
+      { id: 'early', position: 'Sale', shift: 'Ca ngày' },
+      { id: 'late', position: 'Sale', shift: 'Ca ngày' }
+    ],
+    month: '2026-08',
+    attendanceSettings
+  })
+  const early = rows.find(row => row.employeeId === 'early').days.get('2026-08-02')
+  const late = rows.find(row => row.employeeId === 'late').days.get('2026-08-02')
+
+  assert.equal(early.standardCheckIn, '06:00')
+  assert.equal(early.lateMinutes, 0)
+  assert.equal(early.hours, 8)
+  assert.equal(early.workdays, 1)
+  assert.equal(late.standardCheckIn, '08:00')
+  assert.equal(late.lateMinutes, 18)
+  assert.equal(late.hours, 5.7)
+  assert.equal(late.workdays, 0.71)
+})
+
 test('recalculates the late report from actual punches and each employee shift', () => {
   const employees = [
     { id: 'normal', name: 'Nhân viên thường', position: 'HR', shift: 'Ca ngày' },
@@ -261,6 +363,8 @@ test('bảng công áp dụng hai khung buổi cho cả một hoặc hai cặp c
   assert.equal(saleSplitDay.calculationMode, 'split-shift')
   assert.equal(saleSplitDay.hours, 8)
   assert.equal(saleSplitDay.workdays, 1)
+  assert.equal(saleSplitDay.lateMinutes, 0)
+  assert.equal(saleSplitDay.earlyMinutes, 0)
 })
 
 test('bảng công tính từng buổi theo phút và tự bỏ giờ nghỉ trưa', () => {

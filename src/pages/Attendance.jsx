@@ -12,7 +12,7 @@ import TaxModal from '../components/TaxModal'
 import {
   fbDelete,
   fbGet,
-  fbGetAttendanceLogsByMonth,
+  fbGetAttendanceLogsForWorkMonth,
   fbGetEmployeesDirectory,
   fbPush,
   fbUpdate
@@ -30,6 +30,8 @@ import { asIdentityText, calculateProgressiveTax, formatMoney, normalizeString }
 import { downloadAttendanceFromGoldenTemplate } from '../utils/attendanceExcel'
 import { normalizeAttendanceShiftSettings } from '../utils/attendanceShift'
 import { applyPenaltyAmountsToSummaryRows } from '../utils/attendancePenalties'
+import { attachSavedAttendancePoints, isAttendancePointsMonth } from '../utils/attendancePoints'
+import { loadAttendancePointMonth } from '../services/attendancePointsDb'
 
 let XLSX = null
 const ensureXlsx = async () => {
@@ -855,10 +857,11 @@ function Attendance() {
         attendanceLogs,
         filterAttendanceMonth,
         employees,
-        attendanceSettings
+        attendanceSettings,
+        approvalRequests
       )
     },
-    [attendanceLogs, attendanceSettings, employees, filterAttendanceMonth, needsWorkdaySummary]
+    [attendanceLogs, attendanceSettings, approvalRequests, employees, filterAttendanceMonth, needsWorkdaySummary]
   )
 
   const paidLeaveStatsByEmployee = useMemo(() => {
@@ -912,7 +915,8 @@ function Attendance() {
       month: filterAttendanceMonth,
       attendanceAdjustments,
       manualWorkdays,
-      attendanceSettings
+      attendanceSettings,
+      approvalRequests
       })
       const rowsByEmployee = new Map(
         baseRows.map((row) => [String(row.employeeId), row])
@@ -961,6 +965,7 @@ function Attendance() {
       attendanceAdjustments,
       manualWorkdays,
       attendanceSettings,
+      approvalRequests,
       paidLeaveStatsByEmployee,
       needsWorkdaySummary
     ]
@@ -988,7 +993,7 @@ function Attendance() {
     setLogsLoading(true)
     try {
       const [attendanceLogsData, adjustments, manuals] = await Promise.all([
-        fbGetAttendanceLogsByMonth(month),
+        fbGetAttendanceLogsForWorkMonth(month),
         fbGet(`hr/attendanceAdjustments/${month}`),
         fbGet(`hr/manualWorkdays/${month}`)
       ])
@@ -1087,7 +1092,7 @@ function Attendance() {
     ) {
       loadTabCollection(activeTab)
     }
-    if (activeTab === 'workday_summary') {
+    if (activeTab === 'workday_summary' || activeTab === 'attendance') {
       loadApprovals()
     }
   }, [activeTab, loadApprovals, loadTabCollection])
@@ -1115,7 +1120,7 @@ function Attendance() {
       initialLoadDoneRef.current = true
 
       const [attendanceLogsData, adjustments, manuals] = await Promise.all([
-        fbGetAttendanceLogsByMonth(month),
+        fbGetAttendanceLogsForWorkMonth(month),
         fbGet(`hr/attendanceAdjustments/${month}`),
         fbGet(`hr/manualWorkdays/${month}`)
       ])
@@ -1561,7 +1566,8 @@ function Attendance() {
       month: filterAttendanceMonth,
       attendanceAdjustments,
       manualWorkdays,
-      attendanceSettings
+      attendanceSettings,
+      approvalRequests
     })
     const searchTerm = normalizeString(filterAttendanceEmployee)
     return baseRows.filter(row =>
@@ -1577,6 +1583,7 @@ function Attendance() {
     attendanceAdjustments,
     attendanceLogs,
     attendanceSettings,
+    approvalRequests,
     employees,
     filterAttendanceEmployee,
     filterAttendanceEmployeeKey,
@@ -1593,7 +1600,11 @@ function Attendance() {
 
     try {
       const baseRows = needsWorkdaySummary ? filteredAttendanceSummary : buildSummaryRowsForExport()
-      const rows = applyPenaltyAmountsToSummaryRows(baseRows, attendanceSettings?.penaltyCategories)
+      let rows = applyPenaltyAmountsToSummaryRows(baseRows, attendanceSettings?.penaltyCategories)
+      if (isAttendancePointsMonth(filterAttendanceMonth)) {
+        const saved = await loadAttendancePointMonth(filterAttendanceMonth)
+        rows = attachSavedAttendancePoints(rows, saved.rows, saved.benefits)
+      }
       await downloadAttendanceFromGoldenTemplate({
         rows,
         month: filterAttendanceMonth,
@@ -1608,6 +1619,10 @@ function Attendance() {
   const handleExportAttendanceSummary = async () => {
     if (!filterAttendanceMonth) {
       alert('Vui lòng chọn tháng cần xuất báo cáo.')
+      return
+    }
+    if (isAttendancePointsMonth(filterAttendanceMonth)) {
+      await handleExportAttendance()
       return
     }
     const baseRows = needsWorkdaySummary ? filteredAttendanceSummary : buildSummaryRowsForExport()
@@ -1655,7 +1670,8 @@ function Attendance() {
         month: period,
         attendanceAdjustments,
         manualWorkdays,
-        attendanceSettings
+        attendanceSettings,
+        approvalRequests
       })
       const empWorkdays = Object.fromEntries(
         periodSummary.map(row => [row.employeeId, row.workdays])

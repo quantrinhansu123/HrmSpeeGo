@@ -1,8 +1,10 @@
+import { hasApprovedLateEarlyRequest, LATE_EARLY_WORKDAY_THRESHOLD } from './attendanceLateEarly.js'
 import { buildSourceEmployeeKey } from './attendanceMatching.js'
 import { departmentForAttendanceSummary } from './attendanceDepartment.js'
 import {
   applyCalculatedAttendanceTiming,
   attendanceTimeToMinutes,
+  calculateAttendanceTiming,
   formatAttendanceTime,
   resolveAttendanceShift
 } from './attendanceShift.js'
@@ -18,12 +20,19 @@ const numberValue = (value) => {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-const attendancePunchPairs = log => {
+export const attendancePunchPairs = log => {
+  if (log?.syntheticPunch || log?.isDerivedFromCode) return []
   if (Array.isArray(log?.punchPairs) && log.punchPairs.length) {
     return log.punchPairs
       .map(pair => ({
         checkIn: formatAttendanceTime(pair?.checkIn),
-        checkOut: formatAttendanceTime(pair?.checkOut)
+        checkOut: formatAttendanceTime(pair?.checkOut),
+        checkInTimestamp: pair?.checkInTimestamp || pair?.checkInAt || '',
+        checkOutTimestamp: pair?.checkOutTimestamp || pair?.checkOutAt || '',
+        shiftId: String(pair?.shiftId || log?.shiftId || ''),
+        shiftName: String(pair?.shiftName || log?.shiftName || log?.tenCa || ''),
+        lateMinutes: pair?.lateMinutes,
+        earlyMinutes: pair?.earlyMinutes
       }))
       .filter(pair => pair.checkIn || pair.checkOut)
   }
@@ -37,7 +46,12 @@ const attendancePunchPairs = log => {
   }
   const pairs = []
   for (let index = 0; index < punches.length; index += 2) {
-    pairs.push({ checkIn: punches[index] || '', checkOut: punches[index + 1] || '' })
+    pairs.push({
+      checkIn: punches[index] || '',
+      checkOut: punches[index + 1] || '',
+      shiftId: String(log?.shiftId || ''),
+      shiftName: String(log?.shiftName || log?.tenCa || '')
+    })
   }
   return pairs
 }
@@ -55,7 +69,7 @@ const hasNumericValue = (value) =>
   value !== undefined &&
   Number.isFinite(Number(value))
 
-export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings = {}, date = '') => {
+export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings = {}, date = '', lateEarlyApproved = false, options = {}) => {
   let hours = 0
   let workdays = 0
   let extraWorkdays = 0
@@ -63,27 +77,34 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
   let paidLeaveWorkdays = 0
   let lateMinutes = 0
   let earlyMinutes = 0
+  const lateEarlyOccurrences = []
   let onlineWorkdays = 0
   let offlineWorkdays = 0
   let sourceHours = 0
-  const actualPunches = []
+  const actualPunchGroups = new Map()
+  const observedPunches = []
   let hasSourceWorkday = false
   let hasPunch = false
   let missingPunch = false
+  const missingPunchOccurrences = []
   let unapprovedAbsence = false
   let checkIn = ''
   let checkOut = ''
   let shiftName = ''
+  const shiftNames = new Set()
   let calculationMode = 'full-day'
   let splitShiftBreakdown = []
   const sampleLog = logs[0] || {}
-  const resolvedShift = resolveAttendanceShift(employee, sampleLog, attendanceSettings)
+  const resolvedShift = resolveAttendanceShift(employee, {
+    ...sampleLog,
+    vao: attendancePunchPairs(sampleLog).find(pair => pair.checkIn)?.checkIn || sampleLog.vao || sampleLog.checkIn
+  }, attendanceSettings)
   const standardCheckIn = formatAttendanceTime(resolvedShift?.start || resolvedShift?.standardCheckIn)
   const standardCheckOut = formatAttendanceTime(resolvedShift?.end || resolvedShift?.standardCheckOut)
 
-  logs.forEach(sourceLog => {
+  logs.forEach((sourceLog, logIndex) => {
     const preservesSourceValues = ['source-value', 'matrix-value'].includes(sourceLog.calculationMode)
-    const log = preservesSourceValues
+    const log = preservesSourceValues || (Array.isArray(sourceLog.punchPairs) && sourceLog.punchPairs.length)
       ? sourceLog
       : applyCalculatedAttendanceTiming(sourceLog, employee, attendanceSettings)
     const logHours = numberValue(log.hours ?? log.soGio ?? log.gio ?? log.tongGio ?? (
@@ -91,23 +112,106 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
       numberValue(log.gioPlus)
     ))
     sourceHours += Math.max(0, logHours)
-    const logCheckIn = formatAttendanceTime(log.checkIn || log.vao)
-    const logCheckOut = formatAttendanceTime(log.checkOut || log.ra)
+    const isSyntheticPunch = Boolean(log.syntheticPunch || log.isDerivedFromCode)
+    const rawPairs = isSyntheticPunch ? [] : attendancePunchPairs(log)
+    const logPairs = rawPairs.map(pair => {
+      const shift = resolveAttendanceShift(employee, {
+        ...log,
+        ...pair,
+        // Split sessions share the shift detected from the first check-in.
+        vao: rawPairs.find(item => item.checkIn)?.checkIn || log.vao || log.checkIn
+      }, attendanceSettings)
+      return {
+        ...pair,
+        shiftName: shift.name,
+        standardCheckIn: shift.start,
+        standardCheckOut: shift.end
+      }
+    })
+    const logCheckIn = logPairs.find(pair => pair.checkIn)?.checkIn || formatAttendanceTime(log.checkIn || log.vao)
+    const logCheckOut = [...logPairs].reverse().find(pair => pair.checkOut)?.checkOut || formatAttendanceTime(log.checkOut || log.ra)
     const hasCheckIn = Boolean(logCheckIn)
     const hasCheckOut = Boolean(logCheckOut)
-    const isSyntheticPunch = Boolean(log.syntheticPunch || log.isDerivedFromCode)
     const useSourceValues = ['source-value', 'matrix-value'].includes(log.calculationMode)
     if (useSourceValues) calculationMode = log.calculationMode
     if (!isSyntheticPunch) {
-      lateMinutes += numberValue(log.lateMinutes ?? log.vaoTre)
-      earlyMinutes += numberValue(log.earlyMinutes ?? log.raSom)
+      if (useSourceValues || !logPairs.length) {
+        const late = numberValue(log.lateMinutes ?? log.vaoTre)
+        const early = numberValue(log.earlyMinutes ?? log.raSom)
+        lateMinutes += late
+        earlyMinutes += early
+        if (late > 0) lateEarlyOccurrences.push({ key: `${sourceLog.id || `log-${logIndex}`}-late`, type: 'late', minutes: late })
+        if (early > 0) lateEarlyOccurrences.push({ key: `${sourceLog.id || `log-${logIndex}`}-early`, type: 'early', minutes: early })
+      } else {
+        const firstCheckInIndex = logPairs.findIndex(pair => Boolean(pair.checkIn))
+        const lastCheckOutIndex = logPairs.reduce((lastIndex, pair, index) => pair.checkOut ? index : lastIndex, -1)
+        logPairs.forEach((pair, index) => {
+          const timing = () => calculateAttendanceTiming({
+            employee,
+            log: {
+              ...log,
+              standardCheckIn: pair.standardCheckIn,
+              standardCheckOut: pair.standardCheckOut,
+              shiftId: pair.shiftId || log.shiftId,
+              shiftName: pair.shiftName || log.shiftName || log.tenCa
+            },
+            checkIn: pair.checkIn,
+            checkOut: pair.checkOut,
+            attendanceSettings
+          })
+          const hasAssignedShift = Boolean(pair.shiftId || log.shiftId)
+          const pairLateMinutes = hasAssignedShift && index === firstCheckInIndex && pair.lateMinutes !== null && pair.lateMinutes !== undefined && pair.lateMinutes !== ''
+            ? numberValue(pair.lateMinutes)
+            : index === firstCheckInIndex && pair.checkIn ? numberValue(timing().lateMinutes) : 0
+          const pairEarlyMinutes = hasAssignedShift && index === lastCheckOutIndex && pair.earlyMinutes !== null && pair.earlyMinutes !== undefined && pair.earlyMinutes !== ''
+            ? numberValue(pair.earlyMinutes)
+            : index === lastCheckOutIndex && pair.checkOut ? numberValue(timing().earlyMinutes) : 0
+          lateMinutes += pairLateMinutes
+          earlyMinutes += pairEarlyMinutes
+          const eventKey = `${sourceLog.id || `log-${logIndex}`}-${index}`
+          if (pairLateMinutes > 0) lateEarlyOccurrences.push({ key: `${eventKey}-late`, type: 'late', minutes: pairLateMinutes })
+          if (pairEarlyMinutes > 0) lateEarlyOccurrences.push({ key: `${eventKey}-early`, type: 'early', minutes: pairEarlyMinutes })
+        })
+      }
     }
-    if (!isSyntheticPunch && !useSourceValues && hasCheckIn && hasCheckOut) {
-      actualPunches.push({ checkIn: logCheckIn, checkOut: logCheckOut })
+    if (!isSyntheticPunch && !useSourceValues) {
+      const groupsUpdatedFromLog = new Set()
+      logPairs.forEach(pair => {
+        if (pair.checkIn) observedPunches.push({ time: pair.checkIn, timestamp: pair.checkInTimestamp, action: 'in' })
+        if (pair.checkOut) observedPunches.push({ time: pair.checkOut, timestamp: pair.checkOutTimestamp, action: 'out' })
+        if (pair.checkIn || pair.checkOut) {
+          const groupKey = pair.shiftId || pair.shiftName || log.shiftId || log.shiftName || log.tenCa || '__day__'
+          const group = actualPunchGroups.get(groupKey) || {
+            pairs: [],
+            log: {
+              shiftId: pair.shiftId || log.shiftId,
+              shiftName: pair.shiftName || log.shiftName || log.tenCa,
+              standardCheckIn: log.standardCheckIn,
+              standardCheckOut: log.standardCheckOut
+            },
+            shiftName: pair.shiftName || log.shiftName || log.tenCa
+          }
+          group.pairs.push(pair)
+          if (!groupsUpdatedFromLog.has(groupKey)) {
+            group.log.tc1 = numberValue(group.log.tc1) + numberValue(log.tc1)
+            group.log.tc2 = numberValue(group.log.tc2) + numberValue(log.tc2)
+            group.log.tc3 = numberValue(group.log.tc3) + numberValue(log.tc3)
+            group.log.overtimeAutoDisabled = group.log.overtimeAutoDisabled || Boolean(log.overtimeAutoDisabled)
+            groupsUpdatedFromLog.add(groupKey)
+          }
+          actualPunchGroups.set(groupKey, group)
+        }
+      })
     }
-    if (!isSyntheticPunch && hasCheckIn && (!checkIn || logCheckIn < checkIn)) checkIn = logCheckIn
-    if (!isSyntheticPunch && hasCheckOut && (!checkOut || logCheckOut > checkOut)) checkOut = logCheckOut
-    if (!shiftName) shiftName = log.shiftName || log.tenCa || resolvedShift?.name || ''
+    const incompletePairIndexes = logPairs.flatMap((pair, index) => Boolean(pair.checkIn) !== Boolean(pair.checkOut) ? [index] : [])
+    if (!isSyntheticPunch && incompletePairIndexes.length) {
+      missingPunch = true
+      incompletePairIndexes.forEach(index => missingPunchOccurrences.push({ key: `${sourceLog.id || `log-${logIndex}`}-${index}-missing` }))
+    }
+    const logShiftName = String(logPairs[0]?.shiftName || log.shiftName || log.tenCa || resolvedShift?.name || '').trim()
+    logPairs.forEach(pair => { if (pair.shiftName) shiftNames.add(pair.shiftName) })
+    if (logShiftName) shiftNames.add(logShiftName)
+    if (!shiftName) shiftName = logShiftName
     const status = String(log.kyHieu || log.status || '').trim().toUpperCase()
     const logWorkdays =
       numberValue(log.cong) + numberValue(log.congPlus)
@@ -128,9 +232,11 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
     hasPunch = hasPunch || (!isSyntheticPunch && (hasCheckIn || hasCheckOut))
     missingPunch =
       missingPunch ||
-      (!isSyntheticPunch && hasCheckIn !== hasCheckOut) ||
       status === 'KR' ||
       status === 'KV'
+    if (['KR', 'KV'].includes(status) && !incompletePairIndexes.length) {
+      missingPunchOccurrences.push({ key: `${sourceLog.id || `log-${logIndex}`}-missing` })
+    }
     unapprovedAbsence =
       unapprovedAbsence ||
       ['NP', 'VẮNG', 'VANG', 'NGHỈ KHÔNG PHÉP'].includes(status)
@@ -169,34 +275,64 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
     ? Number(attendanceSettings.unpaidBreakMinutes)
     : 0
   const autoCalculateOvertime = attendanceSettings?.overtime?.autoCalculate !== false
-  if (actualPunches.length > 0) {
-    const firstPunch = actualPunches
-      .slice()
-      .sort((left, right) => (attendanceTimeToMinutes(left.checkIn) ?? 0) - (attendanceTimeToMinutes(right.checkIn) ?? 0))[0]
-    const lastPunch = actualPunches
-      .slice()
-      .sort((left, right) => (attendanceTimeToMinutes(right.checkOut) ?? 0) - (attendanceTimeToMinutes(left.checkOut) ?? 0))[0]
-    const metrics = calculateAttendanceMetrics({
-      log: {
-        ...(logs[0] || {}),
-        tc1: logs.reduce((sum, log) => sum + numberValue(log.tc1), 0),
-        tc2: logs.reduce((sum, log) => sum + numberValue(log.tc2), 0),
-        tc3: logs.reduce((sum, log) => sum + numberValue(log.tc3), 0),
-        overtimeAutoDisabled: logs.some(log => Boolean(log.overtimeAutoDisabled))
-      },
-      checkIn: firstPunch.checkIn,
-      checkOut: lastPunch.checkOut,
-      standardMinutes,
-      breakMinutes,
-      autoCalculateOvertime,
-      punchPairs: logs.flatMap(attendancePunchPairs),
-      splitShift: resolvedShift?.splitShift
+  const lateEarlyTotal = Math.max(0, lateMinutes) + Math.max(0, earlyMinutes)
+  const forgiveLateEarly = options.forgiveLateEarly ?? (lateEarlyTotal > 0 &&
+    lateEarlyTotal < LATE_EARLY_WORKDAY_THRESHOLD)
+  if (actualPunchGroups.size > 0) {
+    actualPunchGroups.forEach(group => {
+      const sortShift = resolveAttendanceShift(employee, {
+        ...group.log,
+        vao: group.pairs[0]?.checkIn,
+        shiftName: group.shiftName || logs[0]?.shiftName,
+        shiftId: group.pairs[0]?.shiftId
+      }, attendanceSettings)
+      const shiftStart = attendanceTimeToMinutes(sortShift.start)
+      const shiftEnd = attendanceTimeToMinutes(sortShift.end)
+      const overnight = shiftStart !== null && shiftEnd !== null && shiftEnd <= shiftStart
+      const orderedPairs = group.pairs.slice().sort((left, right) => {
+        const leftAt = Date.parse(left.checkInTimestamp || left.checkOutTimestamp || '')
+        const rightAt = Date.parse(right.checkInTimestamp || right.checkOutTimestamp || '')
+        if (Number.isFinite(leftAt) && Number.isFinite(rightAt)) return leftAt - rightAt
+        const leftTime = attendanceTimeToMinutes(left.checkIn || left.checkOut) ?? 0
+        const rightTime = attendanceTimeToMinutes(right.checkIn || right.checkOut) ?? 0
+        return (leftTime + (overnight && leftTime < shiftStart ? 1440 : 0)) -
+          (rightTime + (overnight && rightTime < shiftStart ? 1440 : 0))
+      })
+      const firstPunch = orderedPairs.find(pair => pair.checkIn) || orderedPairs[0]
+      const lastPunch = [...orderedPairs].reverse().find(pair => pair.checkOut) || orderedPairs[orderedPairs.length - 1]
+      const groupShift = resolveAttendanceShift(employee, {
+        ...group.log,
+        vao: firstPunch.checkIn,
+        shiftName: group.shiftName || logs[0]?.shiftName,
+        shiftId: group.pairs[0]?.shiftId
+      }, attendanceSettings)
+      const metrics = calculateAttendanceMetrics({
+        log: group.log,
+        checkIn: firstPunch.checkIn,
+        checkOut: lastPunch.checkOut,
+        standardMinutes,
+        breakMinutes,
+        autoCalculateOvertime,
+        punchPairs: orderedPairs,
+        splitShift: groupShift?.splitShift,
+        forgiveLateEarly
+      })
+      hours += metrics.hours
+      workdays += metrics.regularWorkdays
+      overtimeHours += metrics.overtimeHours
+      calculationMode = metrics.calculationMode || calculationMode
+      if (metrics.splitShiftBreakdown?.length) splitShiftBreakdown.push(...metrics.splitShiftBreakdown)
     })
-    hours = metrics.hours
-    workdays = metrics.regularWorkdays
-    overtimeHours = metrics.overtimeHours
-    calculationMode = metrics.calculationMode || 'full-day'
-    splitShiftBreakdown = metrics.splitShiftBreakdown || []
+
+    const observedWithTimestamp = observedPunches.filter(punch => Number.isFinite(Date.parse(punch.timestamp || '')))
+    if (observedWithTimestamp.length) {
+      observedWithTimestamp.sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp))
+      checkIn = observedWithTimestamp.find(punch => punch.action === 'in')?.time || ''
+      checkOut = [...observedWithTimestamp].reverse().find(punch => punch.action === 'out')?.time || ''
+    } else {
+      checkIn = observedPunches.find(punch => punch.action === 'in')?.time || ''
+      checkOut = [...observedPunches].reverse().find(punch => punch.action === 'out')?.time || ''
+    }
   } else if (!hasSourceWorkday) {
     const metrics = calculateAttendanceMetrics({
       log: logs[0] || {},
@@ -218,14 +354,11 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
   const hoursExact = Math.max(0, hours)
   // Muộn/sớm < 60 phút: chỉ ghi phút để phạt, không trừ công.
   // ≥ 60 phút: giữ công theo giờ thực tế (đã bị giảm do đi muộn/về sớm).
-  const lateEarlyTotal = Math.max(0, lateMinutes) + Math.max(0, earlyMinutes)
-  const LATE_EARLY_WORKDAY_THRESHOLD = 60
   let regularWorkdaysExact = Math.max(0, workdays)
   if (
     hasPunch &&
-    lateEarlyTotal > 0 &&
-    lateEarlyTotal < LATE_EARLY_WORKDAY_THRESHOLD &&
-    !['source-value', 'matrix-value'].includes(calculationMode)
+    forgiveLateEarly &&
+    !['source-value', 'matrix-value', 'split-shift'].includes(calculationMode)
   ) {
     const standardMinutes = Number(attendanceSettings.standardWorkMinutes) > 0
       ? Number(attendanceSettings.standardWorkMinutes)
@@ -263,9 +396,12 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
     paidLeaveWorkdays: roundDecimal(paidLeaveWorkdays),
     lateMinutes,
     earlyMinutes,
+    lateEarlyOccurrences,
+    lateEarlyApproved,
     late: lateMinutes > 0,
     early: earlyMinutes > 0,
     missingPunch,
+    missingPunchOccurrences,
     unapprovedAbsence,
     onlineWorkdays: Math.round(resolvedOnlineWorkdays * 100) / 100,
     offlineWorkdays: Math.round(offlineWorkdays * 100) / 100,
@@ -274,7 +410,7 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
     checkOut,
     standardCheckIn,
     standardCheckOut,
-    shiftName: shiftName || resolvedShift?.name || '',
+    shiftName: [...shiftNames].join(' / ') || shiftName || resolvedShift?.name || '',
     isHoliday: Boolean(holiday),
     holidayName: holiday?.name || '',
     holidayWorkdays: holiday ? roundDecimal(regularWorkdaysExact + extraWorkdaysExact) : 0,
@@ -288,7 +424,8 @@ export const buildDailyAttendanceMap = (
   attendanceLogs,
   month = '',
   employees = [],
-  attendanceSettings = {}
+  attendanceSettings = {},
+  approvalRequests = []
 ) => {
   const grouped = new Map()
   const employeesById = new Map(
@@ -296,8 +433,6 @@ export const buildDailyAttendanceMap = (
   )
 
   attendanceLogs.forEach(log => {
-    const date = attendanceDateString(log)
-    if (!date || (month && !date.startsWith(month))) return
     const rawEmployeeId = String(log.employeeId || '')
     const employeeId = rawEmployeeId.startsWith('external:')
       ? `external:${buildSourceEmployeeKey(
@@ -306,7 +441,26 @@ export const buildDailyAttendanceMap = (
         )}`
       : rawEmployeeId
     if (!employeeId) return
-    const key = `${employeeId}::${date}`
+    const date = attendanceDateString(log)
+    if (!date) return
+    const shift = resolveAttendanceShift(employeesById.get(employeeId) || {}, log, attendanceSettings)
+    const shiftStart = attendanceTimeToMinutes(shift.start)
+    const shiftEnd = attendanceTimeToMinutes(shift.end)
+    const overnight = shiftStart !== null && shiftEnd !== null && shiftEnd <= shiftStart
+    let workDate = date
+    if (overnight) {
+      const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+      if (dateParts) {
+        const [year, monthNumber, day] = dateParts.slice(1).map(Number)
+        const nextDate = new Date(Date.UTC(year, monthNumber - 1, day))
+        if (nextDate.toISOString().slice(0, 10) === date) {
+          nextDate.setUTCDate(nextDate.getUTCDate() + 1)
+          workDate = nextDate.toISOString().slice(0, 10)
+        }
+      }
+    }
+    if (month && !workDate.startsWith(month)) return
+    const key = `${employeeId}::${workDate}`
     if (!grouped.has(key)) grouped.set(key, [])
     grouped.get(key).push(log)
   })
@@ -335,7 +489,12 @@ export const buildDailyAttendanceMap = (
         logs,
         employeesById.get(String(logs[0]?.employeeId || key.slice(0, key.lastIndexOf('::')))) || {},
         attendanceSettings,
-        key.slice(key.lastIndexOf('::') + 2)
+        key.slice(key.lastIndexOf('::') + 2),
+        hasApprovedLateEarlyRequest(
+          approvalRequests,
+          employeesById.get(key.slice(0, key.lastIndexOf('::'))) || {},
+          key.slice(key.lastIndexOf('::') + 2)
+        )
       )
     ])
   )
@@ -347,7 +506,8 @@ export const buildAttendanceSummary = ({
   month,
   attendanceAdjustments = {},
   manualWorkdays = {},
-  attendanceSettings = {}
+  attendanceSettings = {},
+  approvalRequests = []
 }) => {
   if (!month) return []
 
@@ -358,7 +518,8 @@ export const buildAttendanceSummary = ({
     attendanceLogs,
     month,
     employees,
-    attendanceSettings
+    attendanceSettings,
+    approvalRequests
   )
   const summaryByEmployee = new Map()
 
@@ -368,6 +529,7 @@ export const buildAttendanceSummary = ({
     }
     const employee = employeesById.get(employeeId)
     const row = {
+      month,
       employeeId,
       employeeCode:
         employee?.employeeId ||
@@ -636,6 +798,7 @@ const slimDayLogs = (logs = []) =>
     ra: log.ra || log.checkOut || '',
     shiftName: log.shiftName || log.tenCa || '',
     tenCa: log.tenCa || log.shiftName || '',
+    syntheticPunch: Boolean(log.syntheticPunch || log.isDerivedFromCode),
     punches: Array.isArray(log.punches) ? log.punches : [],
     punchPairs: Array.isArray(log.punchPairs) ? log.punchPairs : []
   }))
@@ -659,11 +822,14 @@ export const serializeAttendanceSummaryRows = (rows = []) =>
           extraWorkdays: day.extraWorkdays,
           overtimeHours: day.overtimeHours,
           paidLeaveWorkdays: day.paidLeaveWorkdays,
+          lateEarlyApproved: Boolean(day.lateEarlyApproved),
           lateMinutes: day.lateMinutes,
           earlyMinutes: day.earlyMinutes,
+          lateEarlyOccurrences: day.lateEarlyOccurrences,
           late: Boolean(day.late),
           early: Boolean(day.early),
           missingPunch: Boolean(day.missingPunch),
+          missingPunchOccurrences: day.missingPunchOccurrences,
           unapprovedAbsence: Boolean(day.unapprovedAbsence),
           onlineWorkdays: day.onlineWorkdays,
           offlineWorkdays: day.offlineWorkdays,
