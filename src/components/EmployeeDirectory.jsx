@@ -714,7 +714,7 @@ function EmployeeDirectory({
 
             {isModalOpen && (
                 <Suspense fallback={null}>
-                    <EmployeeModal companyId={companyId} employee={selectedEmployee} isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setSelectedEmployee(null); setIsReadOnly(false) }} onSave={onReload} readOnly={isReadOnly} departmentOptions={departments} teamOptions={teams} positionOptions={[...new Set(activeEmployees.map(e => e.vi_tri).filter(Boolean))]} />
+                    <EmployeeModal companyId={companyId} employee={selectedEmployee} employees={employees} isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setSelectedEmployee(null); setIsReadOnly(false) }} onSave={onReload} readOnly={isReadOnly} departmentOptions={departments} teamOptions={teams} positionOptions={[...new Set(activeEmployees.map(e => e.vi_tri).filter(Boolean))]} />
                 </Suspense>
             )}
 

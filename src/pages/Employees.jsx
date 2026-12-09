@@ -3,6 +3,7 @@ import EmployeeDirectory from '../components/EmployeeDirectory'
 import EmployeeImportPreview from '../components/EmployeeImportPreview'
 import { expandAttendanceMergedCells } from '../utils/attendanceImport'
 import { prepareEmployeeImportSheet, planEmployeeSheetImport } from '../utils/employeeImport'
+import { normalizeEmployeeCodeKey, suggestAvailableEmployeeCode } from '../utils/employeeCode'
 import { supabase } from '../services/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { getCompanyIdForUser } from '../utils/companyContext'
@@ -588,7 +589,8 @@ function Employees() {
                 return ''
             }
 
-            const normalizeCode = (value) => String(value || '').trim().replace(/\s+/g, '').toLowerCase()
+            // Chuẩn hóa mã/tên theo khóa chấm công: NV001, nv001 và NV-001 là một mã.
+            const normalizeCode = (value) => normalizeEmployeeCodeKey(value)
             const describeDbError = (error) => {
                 const msg = error?.message || error?.code || ''
                 if (/users_employee_id_unique|employee_id/i.test(msg)) return 'Mã NV đã có trên hệ thống'
@@ -614,6 +616,11 @@ function Employees() {
             currentEmployees.forEach((emp) => {
                 const code = normalizeCode(emp.employeeId)
                 if (code && emp.id) existingByCode.set(code, emp)
+            })
+            // Tên đăng nhập cũng được dùng để khớp chấm công nên phải coi là mã đã dùng.
+            currentEmployees.forEach((emp) => {
+                const code = normalizeCode(emp.username)
+                if (code && emp.id && !existingByCode.has(code)) existingByCode.set(code, emp)
             })
 
             let imported = 0
@@ -721,6 +728,23 @@ function Employees() {
 
                 const dbPayload = { ...mapAppToUser(payload) }
                 const existing = codeKey ? existingByCode.get(codeKey) : null
+                // Mã đã thuộc hồ sơ khác (kể cả người đã nghỉ việc) thì không
+                // ghi đè hồ sơ cũ: lịch sử chấm công theo mã/hồ sơ cũ sẽ bị
+                // gán cho người mới. Chỉ cập nhật khi trùng mã lẫn họ tên.
+                if (existing?.id && codeKey &&
+                    normalizeCode(existing.ho_va_ten || existing.name) !== normalizeCode(payload.ho_va_ten)) {
+                    const suggestedCode = suggestAvailableEmployeeCode(
+                        payload.employeeId,
+                        [...currentEmployees, ...existingByCode.values()]
+                    )
+                    errors.push({
+                        row: rowIndex,
+                        name: payload.ho_va_ten,
+                        reason: `Mã NV ${payload.employeeId} đã được dùng cho "${existing.ho_va_ten || existing.name || ''}" (${getEmployeeWorkState(existing)}); không ghi đè hồ sơ cũ. Hãy đổi mã trong file sang mã gợi ý ${suggestedCode} rồi import lại`
+                    })
+                    skipped++
+                    continue
+                }
                 // Không ghi đè trạng thái hiện có bằng giá trị rỗng khi file không có cột trạng thái/tình trạng.
                 if (existing?.id && !payload.trang_thai && !payload.tinh_trang) {
                     delete dbPayload.employment_status
@@ -1313,6 +1337,7 @@ function Employees() {
 
             <EmployeeModal
                 employee={selectedEmployee}
+                employees={employees}
                 isOpen={isModalOpen}
                 onClose={() => {
                     setIsModalOpen(false)

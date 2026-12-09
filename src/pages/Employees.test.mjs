@@ -159,6 +159,17 @@ test('ordinary CSV still previews and updates an explicitly matching employee co
     assert.equal(app.db.writes[0].value, 'existing')
 })
 
+test('import refuses to overwrite a resigned employee when a new person reuses their code', async () => {
+    const app = harness([{ id: 'old', employee_id: 'NV1', name: 'Nguyễn Văn A', employment_status: 'Nghỉ việc', status: '' }])
+    await app.upload(Buffer.from('Họ tên,Mã NV,Bộ phận\nTrần Văn B,NV1,MKT', 'utf8'), 'staff.csv')
+    await app.preview().props.onConfirm()
+    assert.equal(app.db.writes.length, 0, app.alerts.join('\n'))
+    assert.equal(app.db.rows[0].name, 'Nguyễn Văn A')
+    assert.ok(app.alerts.some(message =>
+        message.includes('không ghi đè hồ sơ cũ') && message.includes('NV2')
+    ), app.alerts.join('\n'))
+})
+
 test('actual supplied workbook imports exactly 40 August names, not the hidden 61-person sheet', {
     skip: !process.env.ATTENDANCE_SAMPLE_PATH
 }, async () => {

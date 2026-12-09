@@ -14,6 +14,12 @@ import {
 } from '../utils/helpers'
 import { employeeContractKey } from '../utils/employeeContracts'
 import {
+  findEmployeeCodeConflict,
+  normalizeEmployeeCodeKey,
+  suggestAvailableEmployeeCode
+} from '../utils/employeeCode'
+import { fetchUsersDirectory } from '../services/employeeDirectory'
+import {
   DEFAULT_ATTENDANCE_SHIFT,
   getAttendanceShiftOptions,
   SALE_ATTENDANCE_SHIFT
@@ -148,7 +154,9 @@ function EmployeeModal({
   readOnly = false,
   departmentOptions = [],
   teamOptions = [],
-  positionOptions = []
+  positionOptions = [],
+  // Toàn bộ danh mục nhân sự (kể cả đã nghỉ việc) để chặn trùng mã ngay khi nhập.
+  employees = []
 }) {
   const [activeTab, setActiveTab] = useState('info')
   const [editingReadOnly, setEditingReadOnly] = useState(false)
@@ -198,6 +206,8 @@ function EmployeeModal({
   const [avatarUrlInput, setAvatarUrlInput] = useState('')
   const [galleryUrlInput, setGalleryUrlInput] = useState('')
   const [shiftOptions, setShiftOptions] = useState(DEFAULT_EMPLOYEE_SHIFT_OPTIONS)
+  // Trùng mã phát hiện từ dữ liệu máy chủ lúc lưu (danh sách tại máy có thể cũ).
+  const [serverCodeConflict, setServerCodeConflict] = useState(null)
 
   useEffect(() => {
     if (!isOpen) return
@@ -222,7 +232,9 @@ function EmployeeModal({
   }, [isOpen, companyId])
 
   const generateEmployeeId = () => {
-    const nextId = `NV${Date.now().toString().slice(-6)}`
+    // Mã tự tạo cũng phải tránh trùng mã của nhân sự cũ (kể cả đã nghỉ việc).
+    const baseId = `NV${Date.now().toString().slice(-6)}`
+    const nextId = suggestAvailableEmployeeCode(baseId, employees)
     setFormData(prev => ({ ...prev, employeeId: nextId }))
   }
 
@@ -232,6 +244,7 @@ function EmployeeModal({
     setEditingReadOnly(false)
     setShowPassword(false)
     setPasswordError('')
+    setServerCodeConflict(null)
 
     if (employee) {
       const normalizedFiles = normalizeFiles(employee.files || employee.documents || [])
@@ -360,6 +373,36 @@ function EmployeeModal({
 
   const editable = !readOnly || editingReadOnly
 
+  // Mã trùng với bất kỳ hồ sơ nào khác (gồm cả người đã nghỉ việc) thì không
+  // cho lưu: chấm công được khớp theo mã nên mã trùng sẽ ghi cho hồ sơ cũ.
+  const typedEmployeeCode = String(formData.employeeId || '').trim()
+  const localCodeConflict = findEmployeeCodeConflict(typedEmployeeCode, employees, {
+    excludeEmployeeId: employee?.id || ''
+  })
+  const serverConflictForTypedCode = serverCodeConflict &&
+    normalizeEmployeeCodeKey(serverCodeConflict.code) === normalizeEmployeeCodeKey(typedEmployeeCode)
+    ? serverCodeConflict.employee
+    : null
+  const codeConflict = localCodeConflict || serverConflictForTypedCode
+  const suggestedEmployeeCode = codeConflict
+    ? suggestAvailableEmployeeCode(typedEmployeeCode, [...employees, codeConflict], {
+        excludeEmployeeId: employee?.id || '',
+        forceDifferent: !localCodeConflict
+      })
+    : ''
+  const codeConflictName = codeConflict
+    ? String(codeConflict.ho_va_ten || codeConflict.name || '').trim()
+    : ''
+  const codeConflictStatus = codeConflict
+    ? String(getEmployeeEmploymentStatus(codeConflict) || '').trim()
+    : ''
+
+  const applySuggestedEmployeeCode = () => {
+    if (!suggestedEmployeeCode) return
+    setServerCodeConflict(null)
+    setFormData(prev => ({ ...prev, employeeId: suggestedEmployeeCode }))
+  }
+
   const startAddDocuments = () => {
     setEditingReadOnly(true)
     setActiveTab('documents')
@@ -388,6 +431,9 @@ function EmployeeModal({
     })
     if (name === 'password' || name === 'passwordConfirm') {
       setPasswordError('')
+    }
+    if (name === 'employeeId') {
+      setServerCodeConflict(null)
     }
   }
 
@@ -603,6 +649,33 @@ function EmployeeModal({
       return
     }
 
+    if (typedEmployeeCode) {
+      if (localCodeConflict) {
+        setServerCodeConflict({ code: typedEmployeeCode, employee: localCodeConflict })
+        setActiveTab('info')
+        return
+      }
+      try {
+        // Kiểm tra lại trên dữ liệu máy chủ: danh sách tại máy có thể chưa có
+        // hồ sơ cũ (VD: người đã nghỉ việc tạo ở phiên khác).
+        const directoryRows = await fetchUsersDirectory({
+          columns: 'id,employee_id,username,name,employment_status,status'
+        })
+        const serverConflict = findEmployeeCodeConflict(typedEmployeeCode, directoryRows, {
+          excludeEmployeeId: employee?.id || ''
+        })
+        if (serverConflict) {
+          setServerCodeConflict({ code: typedEmployeeCode, employee: serverConflict })
+          setActiveTab('info')
+          return
+        }
+      } catch (directoryError) {
+        // Không chặn lưu khi không đọc được danh mục; ràng buộc duy nhất ở
+        // cơ sở dữ liệu bên dưới vẫn bảo vệ mã trùng chính xác.
+        console.error('Không kiểm tra được mã nhân viên trùng trên máy chủ:', directoryError)
+      }
+    }
+
     try {
       const oldStatus = employee ? getEmployeeEmploymentStatus(employee) : ''
       const employmentFields = composeEmploymentFields({
@@ -701,6 +774,17 @@ function EmployeeModal({
       onClose()
       resetForm()
     } catch (error) {
+      const errorText = `${error?.message || ''} ${error?.details || ''} ${error?.hint || ''}`
+      if (typedEmployeeCode && /users_employee_id_unique|users_username_unique|key \((employee_id|username)\)/i.test(errorText)) {
+        // Hai HR cùng lưu một mã: giữ nguyên form, báo trùng và gợi ý mã khác
+        // thay vì chỉ hiện lỗi kỹ thuật của cơ sở dữ liệu.
+        setServerCodeConflict({
+          code: typedEmployeeCode,
+          employee: { id: '__employee_code_conflict__', employeeId: typedEmployeeCode }
+        })
+        setActiveTab('info')
+        return
+      }
       alert('Lỗi khi lưu: ' + error.message)
     }
   }
@@ -832,7 +916,30 @@ function EmployeeModal({
                       placeholder="Hệ thống tự tạo (VD: NV001)"
                       required
                       disabled={!editable}
+                      aria-invalid={editable && Boolean(codeConflict) ? 'true' : undefined}
+                      style={editable && codeConflict ? { borderColor: '#dc2626' } : undefined}
                     />
+                    {editable && codeConflict && (
+                      <div className="emp-code-conflict" role="alert">
+                        <span>
+                          <i className="fas fa-triangle-exclamation"></i>
+                          {' '}Mã “{typedEmployeeCode}” đã được dùng{codeConflictName ? ` cho ${codeConflictName}` : ''}{codeConflictStatus ? ` (${codeConflictStatus})` : ''}.
+                          Không thể lưu mã trùng — chấm công theo mã sẽ ghi cho hồ sơ cũ.
+                          {suggestedEmployeeCode && (
+                            <> Gợi ý dùng mã <strong>{suggestedEmployeeCode}</strong>.</>
+                          )}
+                        </span>
+                        {suggestedEmployeeCode && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={applySuggestedEmployeeCode}
+                          >
+                            Dùng mã {suggestedEmployeeCode}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1482,7 +1589,12 @@ function EmployeeModal({
                 {readOnly && !editingReadOnly ? 'Đóng' : 'Hủy'}
               </button>
               {editable && (
-                <button type="submit" className="btn btn-primary">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={Boolean(codeConflict)}
+                  title={codeConflict ? 'Mã nhân viên đã trùng với hồ sơ cũ, hãy dùng mã gợi ý' : undefined}
+                >
                   <i className="fas fa-save"></i>
                   Lưu
                 </button>

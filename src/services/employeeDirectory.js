@@ -5,6 +5,10 @@ import {
   USERS_DIRECTORY_COLUMNS
 } from '../utils/helpers'
 import { loadEmployeeDirectoryWithClient } from './employeeDirectoryLoader'
+import {
+  findEmployeeCodeConflict,
+  suggestAvailableEmployeeCode
+} from '../utils/employeeCode'
 
 /**
  * Authoritative, paginated employee-directory loader shared by every screen.
@@ -46,6 +50,15 @@ export const createEmployeeDirectoryProfile = async profile => {
       duplicateName === normalizeIdentity(employeeName)
     ) {
       return { ...mapUserToApp(duplicate), id: duplicate.id, reusedExisting: true }
+    }
+    const codeConflict = findEmployeeCodeConflict(employeeCode, currentDirectory)
+    if (codeConflict) {
+      const suggestedCode = suggestAvailableEmployeeCode(employeeCode, currentDirectory)
+      throw new Error(
+        `Mã nhân viên ${employeeCode} đã được dùng cho “${codeConflict.name || codeConflict.employee_id || codeConflict.id}” ` +
+        'nên không thể tạo mới với mã này (chấm công theo mã sẽ ghi cho hồ sơ cũ). ' +
+        `Hãy dùng mã gợi ý ${suggestedCode} thay vì mã trên.`
+      )
     }
     throw new Error(
       `Đã có hồ sơ “${duplicate.name || duplicate.employee_id || duplicate.id}”. ` +
