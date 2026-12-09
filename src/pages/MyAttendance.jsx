@@ -196,10 +196,6 @@ function MyAttendance() {
       setCorrectionNotice('Hãy nhập cả giờ vào và giờ ra cho ngày chưa chấm công.')
       return
     }
-    if (requestedCheckIn === null && requestedCheckOut === null) {
-      setCorrectionNotice('Hãy thay đổi giờ vào hoặc giờ ra trước khi gửi yêu cầu.')
-      return
-    }
 
     setCorrectionSubmitting(true)
     setCorrectionNotice('')
