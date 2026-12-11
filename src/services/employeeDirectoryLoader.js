@@ -73,3 +73,37 @@ export const loadEmployeeDirectoryWithClient = async ({
 
   throw new Error('Không thể tải danh mục nhân viên với schema hiện tại.')
 }
+
+const EMPLOYEE_CODE_COLUMNS = ['id', 'employee_id', 'username', 'name', 'employment_status', 'status']
+
+/**
+ * Light paginated rows (codes + name + status only) for authoritative
+ * duplicate-code checks. Unlike the directory loader it does not reject
+ * rows lacking a name/code, so one legacy row cannot break the check.
+ */
+export const loadEmployeeCodeRowsWithClient = async ({ client, pageSize = DEFAULT_PAGE_SIZE } = {}) => {
+  if (!client) throw new Error('Thiếu kết nối dữ liệu nhân viên.')
+  let selectedColumns = [...EMPLOYEE_CODE_COLUMNS]
+
+  for (let attempt = 0; attempt < selectedColumns.length; attempt += 1) {
+    const rows = []
+    let failedColumn = ''
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await client
+        .from('users')
+        .select(selectedColumns.join(','))
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1)
+      if (error) {
+        failedColumn = missingColumnFromError(error)
+        if (!failedColumn || !selectedColumns.includes(failedColumn)) throw error
+        break
+      }
+      rows.push(...(data || []))
+      if (!data || data.length < pageSize) return rows
+    }
+    selectedColumns = selectedColumns.filter(column => column !== failedColumn)
+  }
+
+  throw new Error('Không thể tải danh mục mã nhân viên với schema hiện tại.')
+}

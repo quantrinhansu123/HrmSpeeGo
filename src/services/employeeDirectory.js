@@ -4,9 +4,13 @@ import {
   runUsersMutationWithSchemaFallback,
   USERS_DIRECTORY_COLUMNS
 } from '../utils/helpers'
-import { loadEmployeeDirectoryWithClient } from './employeeDirectoryLoader'
+import {
+  loadEmployeeCodeRowsWithClient,
+  loadEmployeeDirectoryWithClient
+} from './employeeDirectoryLoader'
 import {
   findEmployeeCodeConflict,
+  normalizeEmployeeCodeKey,
   suggestAvailableEmployeeCode
 } from '../utils/employeeCode'
 
@@ -24,6 +28,19 @@ export const loadEmployeeDirectory = async ({
 
 export const fetchUsersDirectory = async options =>
   (await loadEmployeeDirectory(options)).rows
+
+/**
+ * Authoritative duplicate-code check against the server (not the list a
+ * page happened to load), used before saving an employee.
+ */
+export const findServerEmployeeCodeConflict = async (
+  code,
+  { excludeEmployeeId = '', client = supabase, pageSize } = {}
+) => {
+  if (!normalizeEmployeeCodeKey(code)) return null
+  const rows = await loadEmployeeCodeRowsWithClient({ client, pageSize })
+  return findEmployeeCodeConflict(code, rows, { excludeEmployeeId })
+}
 
 /** Create a directory profile only. Login credentials/Auth accounts are separate. */
 export const createEmployeeDirectoryProfile = async profile => {

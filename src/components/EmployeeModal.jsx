@@ -18,7 +18,7 @@ import {
   normalizeEmployeeCodeKey,
   suggestAvailableEmployeeCode
 } from '../utils/employeeCode'
-import { fetchUsersDirectory } from '../services/employeeDirectory'
+import { findServerEmployeeCodeConflict } from '../services/employeeDirectory'
 import {
   DEFAULT_ATTENDANCE_SHIFT,
   getAttendanceShiftOptions,
@@ -658,10 +658,7 @@ function EmployeeModal({
       try {
         // Kiểm tra lại trên dữ liệu máy chủ: danh sách tại máy có thể chưa có
         // hồ sơ cũ (VD: người đã nghỉ việc tạo ở phiên khác).
-        const directoryRows = await fetchUsersDirectory({
-          columns: 'id,employee_id,username,name,employment_status,status'
-        })
-        const serverConflict = findEmployeeCodeConflict(typedEmployeeCode, directoryRows, {
+        const serverConflict = await findServerEmployeeCodeConflict(typedEmployeeCode, {
           excludeEmployeeId: employee?.id || ''
         })
         if (serverConflict) {
