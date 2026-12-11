@@ -3696,3 +3696,7 @@ tr:hover {
   .employees-mobile-pagination button span { font-size: 20px; line-height: 1; }
   .employees-mobile-pagination-status { color: #64748b; font-size: 12px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
 }
+
+/* HRM nhúng trong OMS: không có sidebar/header riêng, nội dung chiếm hết khung. */
+.app-shell--embedded .container { min-height: 0; }
+.app-shell--embedded .main { width: 100%; max-width: 100%; min-width: 0; margin: 0; }

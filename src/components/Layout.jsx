@@ -6,6 +6,8 @@ import Header from './Header'
 import Sidebar from './Sidebar'
 import TopHorizontalScrollbar from './TopHorizontalScrollbar'
 
+const embedded = typeof window !== 'undefined' && window.self !== window.top
+
 function Layout({ children }) {
   const location = useLocation()
   const { user } = useAuth()
@@ -50,6 +52,17 @@ function Layout({ children }) {
       document.body.classList.remove('menu-open')
     }
   }, [menuOpen])
+
+  // Khi HRM được nhúng trong OMS, OMS đã có menu riêng nên chỉ hiện phần nội dung trang.
+  if (embedded) {
+    return (
+      <div className="app-shell app-shell--embedded">
+        <div className="container">
+          <main className="main" ref={mainRef}>{children}</main>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className={`app-shell${menuOpen ? ' app-shell--menu-open' : ''}`}>

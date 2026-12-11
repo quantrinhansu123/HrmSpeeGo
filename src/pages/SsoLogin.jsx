@@ -13,13 +13,18 @@ function SsoLogin() {
   useEffect(() => {
     if (started.current) return
     started.current = true
-    const token = new URLSearchParams(window.location.hash.slice(1)).get('token')
+    const params = new URLSearchParams(window.location.hash.slice(1))
+    const token = params.get('token')
+    // Trang đích do OMS yêu cầu: chỉ nhận đường dẫn nội bộ của HRM.
+    const requested = params.get('to') || ''
+    const target = /^\/[A-Za-z0-9/_-]*$/.test(requested) && !requested.startsWith('//') ? requested : ''
     // Xóa vé khỏi thanh địa chỉ ngay để không nằm lại trong lịch sử trình duyệt.
     window.history.replaceState(null, '', '/sso')
     if (!token) { navigate('/login', { replace: true }); return }
     loginWithSso(token)
       .then(profile => {
-        if (isAccountingUser(profile) && !isCoreStaffUser(profile)) navigate('/bang-cong-preview', { replace: true })
+        if (target) navigate(target, { replace: true })
+        else if (isAccountingUser(profile) && !isCoreStaffUser(profile)) navigate('/bang-cong-preview', { replace: true })
         else if (profile?.role === 'user') navigate('/bang-cong', { replace: true })
         else if (isCoreStaffUser(profile)) navigate('/employees', { replace: true })
         else navigate('/login', { replace: true })
