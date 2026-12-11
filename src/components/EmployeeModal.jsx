@@ -15,10 +15,11 @@ import {
 import { employeeContractKey } from '../utils/employeeContracts'
 import {
   findEmployeeCodeConflict,
+  getNextFormerEmployeeCode,
   normalizeEmployeeCodeKey,
   suggestAvailableEmployeeCode
 } from '../utils/employeeCode'
-import { findServerEmployeeCodeConflict } from '../services/employeeDirectory'
+import { findServerEmployeeCodeConflict, loadEmployeeDirectory } from '../services/employeeDirectory'
 import {
   DEFAULT_ATTENDANCE_SHIFT,
   getAttendanceShiftOptions,
@@ -683,6 +684,12 @@ function EmployeeModal({
       const filledDocs = getFilledDocuments()
       const payloadForm = { ...formData, ...employmentFields, files: filledDocs }
       delete payloadForm.work_state
+      if (employee && oldStatus !== 'Nghỉ việc' && newStatus === 'Nghỉ việc') {
+        const { rows: directory } = await loadEmployeeDirectory()
+        payloadForm.employeeId = getNextFormerEmployeeCode(payloadForm.employeeId || employee.employeeId, directory, {
+          excludeEmployeeId: employee.id
+        })
+      }
       const contract = {
         contractType: String(formData.loai_hop_dong || '').trim(),
         contractEndDate: formData.ngay_het_han || ''

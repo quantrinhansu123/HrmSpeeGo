@@ -25,6 +25,47 @@ export const getEmployeeCodeValues = (employee) => {
     .filter(Boolean)
 }
 
+export const addDuplicateEmployeeCodeSuffixes = (employees = []) => {
+  const groups = new Map()
+  for (const employee of employees || []) {
+    const code = getEmployeeCodeValues(employee)[0]
+    const key = normalizeEmployeeCodeKey(code)
+    if (!key) continue
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(employee)
+  }
+
+  const suffixById = new Map()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    group.forEach((employee, index) => {
+      if (index < 3) suffixById.set(String(employee.id), `N0${index + 1}`)
+      else suffixById.set(String(employee.id), `N${String(index + 1).padStart(2, '0')}`)
+    })
+  }
+
+  return (employees || []).map(employee => {
+    const suffix = suffixById.get(String(employee?.id))
+    const code = getEmployeeCodeValues(employee)[0]
+    return suffix && code ? { ...employee, employeeId: `${code}${suffix}` } : employee
+  })
+}
+
+export const getNextFormerEmployeeCode = (code, employees = [], { excludeEmployeeId = '' } = {}) => {
+  const baseCode = String(code ?? '').trim().replace(/N\d+$/i, '')
+  const baseKey = normalizeEmployeeCodeKey(baseCode)
+  if (!baseKey) return String(code ?? '').trim()
+  let highest = 0
+  for (const employee of employees || []) {
+    if (!employee || sameId(employee.id, excludeEmployeeId)) continue
+    const value = getEmployeeCodeValues(employee)[0]
+    const match = String(value || '').trim().match(/^(.*?)(?:N(\d+))?$/i)
+    if (!match || normalizeEmployeeCodeKey(match[1]) !== baseKey || !match[2]) continue
+    highest = Math.max(highest, Number(match[2]) || 0)
+  }
+  return `${baseCode}N${String(highest + 1).padStart(2, '0')}`
+}
+
 const sameId = (left, right) => String(left ?? '') !== '' && String(left ?? '') === String(right ?? '')
 
 export const buildTakenEmployeeCodeKeys = (employees = [], { excludeEmployeeId = '' } = {}) => {

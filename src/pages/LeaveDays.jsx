@@ -6,6 +6,7 @@ import { approveLeaveDay, deleteLeaveDays, loadLeaveDays } from '../services/lea
 import { getCompanyIdForUser } from '../utils/companyContext'
 import { formatLeaveDate } from '../utils/leaveDays'
 import { leaveDaysOutsideRequests } from '../utils/approvalLeave'
+import { addDuplicateEmployeeCodeSuffixes } from '../utils/employeeCode'
 import './LeaveDays.css'
 
 const UNASSIGNED_DEPARTMENT = 'Chưa có phòng ban'
@@ -17,6 +18,7 @@ function LeaveDays({ request = null, requests = null }) {
   const requestId = request?.id
   const [records, setRecords] = useState([])
   const [departmentsByEmployee, setDepartmentsByEmployee] = useState({})
+  const [employeeCodesById, setEmployeeCodesById] = useState({})
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [selectedRecord, setSelectedRecord] = useState(null)
@@ -41,11 +43,16 @@ function LeaveDays({ request = null, requests = null }) {
         }
       }
       const departments = {}
+      const employeeCodes = {}
       people.forEach(person => {
         departments[person.id] = String(person.bo_phan || '').trim()
+        employeeCodes[person.id] = person.employeeId || ''
       })
       if (user?.id) departments[user.id] = String(user.bo_phan || user.department || departments[user.id] || '').trim()
+      const uniqueCodes = addDuplicateEmployeeCodeSuffixes(people)
+      uniqueCodes.forEach(person => { employeeCodes[person.id] = person.employeeId || '' })
       setDepartmentsByEmployee(departments)
+      setEmployeeCodesById(employeeCodes)
       setRecords(rows)
     } catch (requestError) {
       setError(requestError.message || 'Không tải được ngày nghỉ phép.')
@@ -213,7 +220,7 @@ function LeaveDays({ request = null, requests = null }) {
                     aria-label={`Chọn ngày nghỉ của ${record.employee_name}`}
                   />
                 </td>
-                {!requestId && <td data-label="Tên người nghỉ">{record.employee_name}</td>}
+                {!requestId && <td data-label="Tên người nghỉ">{record.employee_name}{employeeCodesById[record.employee_id] ? <small>{employeeCodesById[record.employee_id]}</small> : null}</td>}
                 <td data-label="Ngày nghỉ phép">{formatLeaveDate(record.leave_date)}</td>
                 <td data-label="Lý do">{record.reason || '—'}</td>
                 <td data-label="Trạng thái"><span className={`leave-days-status is-${record.status || 'pending'}`}>{record.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}</span></td>

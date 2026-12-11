@@ -3,7 +3,7 @@ import EmployeeDirectory from '../components/EmployeeDirectory'
 import EmployeeImportPreview from '../components/EmployeeImportPreview'
 import { expandAttendanceMergedCells } from '../utils/attendanceImport'
 import { prepareEmployeeImportSheet, planEmployeeSheetImport } from '../utils/employeeImport'
-import { normalizeEmployeeCodeKey, suggestAvailableEmployeeCode } from '../utils/employeeCode'
+import { addDuplicateEmployeeCodeSuffixes, normalizeEmployeeCodeKey, suggestAvailableEmployeeCode } from '../utils/employeeCode'
 import { supabase } from '../services/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { getCompanyIdForUser } from '../utils/companyContext'
@@ -887,6 +887,7 @@ function Employees() {
     }
 
     const renderCard = (emp, idx) => {
+        const displayEmployeeId = addDuplicateEmployeeCodeSuffixes(filteredEmployees).find(item => item.id === emp.id)?.employeeId || emp.employeeId
         const name = emp.ho_va_ten || emp.name || emp.Tên || 'N/A'
         const avatar = emp.avatarDataUrl || emp.avatarUrl || emp.avatar || ''
         const status = getEmployeeEmploymentStatus(emp)
@@ -917,7 +918,7 @@ function Employees() {
                 <div className="employee-photo-card__body">
                     <h3 className="employee-photo-card__name">{name}</h3>
                     <p className="employee-photo-card__meta">
-                        {emp.employeeId ? emp.employeeId : `#${idx + 1}`}
+                        {displayEmployeeId || `#${idx + 1}`}
                     </p>
                     <div className="employee-photo-card__actions">
                         <div className="actions">
@@ -938,6 +939,7 @@ function Employees() {
     }
 
     const renderListRow = (emp, idx) => {
+        const displayEmployeeId = addDuplicateEmployeeCodeSuffixes(filteredEmployees).find(item => item.id === emp.id)?.employeeId || emp.employeeId
         const name = emp.ho_va_ten || emp.name || emp.Tên || 'N/A'
         const avatar = emp.avatarDataUrl || emp.avatarUrl || emp.avatar || ''
         const status = getEmployeeEmploymentStatus(emp)
@@ -965,7 +967,7 @@ function Employees() {
                 <div className="employee-list-row__info">
                     <h3 className="employee-list-row__name">{name}</h3>
                     <div className="employee-list-row__meta">
-                        <span>{emp.employeeId || `#${idx + 1}`}</span>
+                        <span>{displayEmployeeId || `#${idx + 1}`}</span>
                         <span>Sinh: {formatDateDisplay(emp.ngay_sinh || emp.dob) || '—'}</span>
                         <span>Chính thức: {formatDateDisplay(emp.ngay_lam_chinh_thuc) || '—'}</span>
                     </div>
