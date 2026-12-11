@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { supabase } from '../services/supabase'
 import { mapUserToApp } from '../utils/helpers'
+import { verifyOmsSsoToken } from '../utils/omsSso'
 
 const AuthContext = createContext(null)
 const LOCAL_SESSION_KEY = 'hrmspeego.accountSession'
@@ -174,13 +175,30 @@ export function AuthProvider({ children }) {
     }
   }
 
+  /** Đăng nhập bằng vé một lần do OMS cấp (không dùng mật khẩu): kiểm tra chữ ký bằng khóa công khai của OMS rồi lấy tài khoản theo email. */
+  const loginWithSso = async token => {
+    const email = await verifyOmsSsoToken(token)
+    const { data: rows, error } = await supabase
+      .from('users')
+      .select('*')
+      .ilike('email', email.replace(/[\\%_]/g, '\\$&'))
+      .limit(1)
+    const data = rows?.[0]
+    if (error || !data?.id) throw new Error('Không tìm thấy tài khoản HRM có email trùng với tài khoản OMS.')
+    await supabase.auth.signOut().catch(() => {})
+    const profile = profileFromAccount(data)
+    writeLocalSession(profile)
+    setUser(profile)
+    return profile
+  }
+
   const logout = async () => {
     writeLocalSession(null)
     await supabase.auth.signOut()
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, login, logout, loading }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, login, loginWithSso, logout, loading }}>{children}</AuthContext.Provider>
 }
 
 export const useAuth = () => useContext(AuthContext)

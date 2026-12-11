@@ -15,6 +15,7 @@ const FeatureComingSoon = lazy(() => import('./pages/FeatureComingSoon'))
 const HolidaySettings = lazy(() => import('./pages/HolidaySettings'))
 const LeaveBoard = lazy(() => import('./pages/LeaveBoard'))
 const Login = lazy(() => import('./pages/Login'))
+const SsoLogin = lazy(() => import('./pages/SsoLogin'))
 const MyAttendance = lazy(() => import('./pages/MyAttendance'))
 const OnlineAttendance = lazy(() => import('./pages/OnlineAttendance'))
 const AttendanceHistory = lazy(() => import('./pages/AttendanceHistory'))
@@ -34,6 +35,7 @@ function App() {
       <Suspense fallback={<LoadingSpinner />}>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/sso" element={<SsoLogin />} />
           <Route path="/employee-login" element={<EmployeeLogin />} />
           <Route element={<ProtectedRoute allowedRoles={ATTENDANCE_ROLES} allowAccounting />}>
             <Route element={<AppLayout />}>
