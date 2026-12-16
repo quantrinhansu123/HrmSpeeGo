@@ -17,6 +17,12 @@
   background: #fef2f2;
 }
 
+.ah-approved-leave__list { display: grid; gap: 8px; }
+.ah-approved-leave__list > div { display: flex; gap: 14px; padding: 8px 10px; border-radius: 8px; background: #f0fdf4; }
+.ah-approved-leave__list strong { flex: 0 0 90px; color: #166534; }
+.ah-approved-leave__list span { color: #334155; }
+@media (max-width: 600px) { .ah-approved-leave__list > div { flex-direction: column; gap: 3px; } }
+
 /* Header */
 .ah-header {
   display: flex;

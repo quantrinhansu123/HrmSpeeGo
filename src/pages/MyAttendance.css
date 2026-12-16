@@ -32,6 +32,8 @@
 .my-attendance__calendar-day.is-leave > span, .my-attendance__calendar-day.is-pending > span { color: #92400e; background: #fef3c7; }
 .my-attendance__calendar-day.is-holiday > span { color: #9f1239; background: #ffe4e6; }
 .my-attendance__calendar-day.is-off > span, .my-attendance__calendar-day.is-empty > span { color: #475569; background: #f1f5f9; }
+.my-attendance__calendar-day .my-attendance__approved-leave { color: #166534; font-weight: 700; }
+.my-attendance__calendar-day .my-attendance__pending-leave { color: #92400e; font-weight: 700; }
 .my-attendance__table-card { padding: 0; overflow: hidden; }
 .my-attendance__table-card h3 { margin: 0; padding: 16px 18px; border-bottom: 1px solid #e2e8f0; }
 .my-attendance__summary-card { padding: 0; overflow: hidden; margin-bottom: 16px; }

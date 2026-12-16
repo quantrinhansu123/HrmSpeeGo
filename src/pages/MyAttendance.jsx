@@ -12,6 +12,7 @@ import { uploadToCloudinary } from '../utils/cloudinary'
 import { getCompanyIdForUser } from '../utils/companyContext'
 import { todayLocalDate } from '../utils/leaveDays'
 import { monthCalendarDays } from '../utils/personalCalendar'
+import { isPaidLeaveRequest, listRequestLeaveDates as listApprovedDates } from '../utils/approvalPolicy'
 import {
   applyCalculatedAttendanceTiming,
   formatAttendanceTime,
@@ -51,6 +52,7 @@ const changeMonth = (month, offset) => {
 function MyAttendance() {
   const { user } = useAuth()
   const employeeId = String(user.id)
+  const isAdminOverview = user?.role === 'admin'
   const [logs, setLogs] = useState([])
   const [approvalRequests, setApprovalRequests] = useState([])
   const [attendanceSettings, setAttendanceSettings] = useState(() => normalizeAttendanceShiftSettings())
@@ -250,9 +252,16 @@ function MyAttendance() {
           {calendarError && <p className="my-attendance__calendar-error" role="alert">{calendarError} Lịch nghỉ và ca làm có thể chưa đầy đủ.</p>}
           <div className="my-attendance__calendar-grid">
             {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(day => <strong className="my-attendance__calendar-weekday" key={day}>{day}</strong>)}
-            {calendarDays.map(({ date, day, weekday, status, label, notes }) => <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={`${date}: ${label}${notes.length ? `, ${notes.join(', ')}` : ''}`}>
+          {calendarDays.map(({ date, day, weekday, status, label, notes }) => {
+            const leaveRequests = approvalRequests.filter(request => ['approved', 'pending'].includes(request.status) && isPaidLeaveRequest(request) && listApprovedDates(request).includes(date))
+            const approvedLeaveNames = leaveRequests.filter(request => request.status === 'approved').map(request => request.requesterName || request.employeeName || 'Nhân viên')
+            const pendingLeaveNames = leaveRequests.filter(request => request.status === 'pending').map(request => request.requesterName || request.employeeName || 'Nhân viên')
+            return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={`${date}: ${label}${notes.length ? `, ${notes.join(', ')}` : ''}${approvedLeaveNames.length ? `, Đã duyệt nghỉ: ${approvedLeaveNames.join(', ')}` : ''}${pendingLeaveNames.length ? `, Có đơn xin nghỉ chờ duyệt: ${pendingLeaveNames.join(', ')}` : ''}`}>
               <strong>{day}</strong><span>{label}</span>{notes.map((note, index) => <small key={index}>{note}</small>)}
-            </div>)}
+              {isAdminOverview && approvedLeaveNames.length > 0 && <small className="my-attendance__approved-leave">Đã duyệt nghỉ ({approvedLeaveNames.length}): {approvedLeaveNames.join(', ')}</small>}
+              {isAdminOverview && pendingLeaveNames.length > 0 && <small className="my-attendance__pending-leave">Có đơn xin nghỉ ({pendingLeaveNames.length}): {pendingLeaveNames.join(', ')}</small>}
+            </div>
+          })}
           </div>
         </section>
         <section className="my-attendance__stats">

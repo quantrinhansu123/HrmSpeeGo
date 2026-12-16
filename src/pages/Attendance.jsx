@@ -906,6 +906,25 @@ function Attendance() {
     return stats
   }, [approvalRequests, employees, employeesById, filterAttendanceMonth, needsWorkdaySummary])
 
+  const approvedLeaveByDate = useMemo(() => {
+    const grouped = new Map()
+    approvalRequests.forEach(request => {
+      if (request.status !== 'approved' || !isPaidLeaveRequest(request)) return
+      listRequestLeaveDates(request).filter(date => date.startsWith(filterAttendanceMonth)).forEach(date => {
+        const employee = employeesById.get(String(request.requesterId)) || employees.find(item =>
+          (request.requesterCode && String(item.employeeId || item.username || '') === String(request.requesterCode)) ||
+          (request.requesterName && normalizeString(item.ho_va_ten || item.name || '') === normalizeString(request.requesterName))
+        )
+        const name = employee?.ho_va_ten || employee?.name || request.requesterName || 'Nhân viên'
+        const code = employee?.employeeId || employee?.username || request.requesterCode || ''
+        if (!grouped.has(date)) grouped.set(date, [])
+        const people = grouped.get(date)
+        if (!people.some(person => person.name === name && person.code === code)) people.push({ name, code })
+      })
+    })
+    return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right))
+  }, [approvalRequests, employees, employeesById, filterAttendanceMonth])
+
   const attendanceSummary = useMemo(
     () => {
       if (!needsWorkdaySummary) return []
@@ -2363,6 +2382,12 @@ function Attendance() {
               )}
             </div>
           </div>
+          {approvedLeaveByDate.length > 0 && <div className="alert alert-info" style={{ margin: '0 0 10px', padding: '10px 14px' }}>
+            <strong>Nhân viên đã duyệt nghỉ trong tháng</strong>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 18px', marginTop: 6 }}>
+              {approvedLeaveByDate.map(([date, people]) => <span key={date}><b>{Number(date.slice(-2))}:</b> {people.map(person => `${person.name}${person.code ? ` (${person.code})` : ''}`).join(', ')}</span>)}
+            </div>
+          </div>}
           <div style={{ overflowX: 'scroll', overflowY: 'auto', maxHeight: 'calc(100vh - 350px)', border: '1px solid #e0e0e0' }}>
             <table style={{ minWidth: '101%', marginBottom: 0 }}>
               <thead>

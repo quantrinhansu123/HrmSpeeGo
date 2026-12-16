@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { fbGet, fbGetAttendanceByEmployee, fbGetAttendanceLogsByMonth } from '../services/firebase'
+import { isPaidLeaveRequest, listRequestLeaveDates } from '../utils/approvalPolicy'
 import {
   applyCalculatedAttendanceTiming,
   normalizeAttendanceShiftSettings
@@ -123,6 +124,7 @@ function AttendanceHistory() {
   const [historyLogs, setHistoryLogs] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
+  const [approvedLeaveRequests, setApprovedLeaveRequests] = useState([])
   const initialMonthResolved = useRef(false)
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const d = new Date()
@@ -134,6 +136,13 @@ function AttendanceHistory() {
       .then(settings => setAttendanceSettings(normalizeAttendanceShiftSettings(settings)))
       .catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (!isAdminOrManager) return
+    fbGet('hr/approvalRequests').then(data => {
+      setApprovedLeaveRequests(Object.entries(data || {}).map(([id, request]) => ({ ...request, id })))
+    }).catch(() => setApprovedLeaveRequests([]))
+  }, [isAdminOrManager])
 
   const loadHistory = useCallback(async () => {
     if (!user?.id && !user?.auth_user_id) return
@@ -204,6 +213,20 @@ function AttendanceHistory() {
     if (!selectedMonth) return historyLogs
     return historyLogs.filter(log => String(log.date || '').startsWith(selectedMonth))
   }, [historyLogs, isAdminOrManager, selectedMonth])
+
+  const approvedLeaveByDate = useMemo(() => {
+    const grouped = new Map()
+    approvedLeaveRequests.forEach(request => {
+      if (request.status !== 'approved' || !isPaidLeaveRequest(request)) return
+      listRequestLeaveDates(request).filter(date => date.startsWith(selectedMonth)).forEach(date => {
+        const people = grouped.get(date) || []
+        const name = request.requesterName || 'Nhân viên'
+        if (!people.includes(name)) people.push(name)
+        grouped.set(date, people)
+      })
+    })
+    return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))
+  }, [approvedLeaveRequests, selectedMonth])
 
   const stats = useMemo(() => {
     let late = 0
@@ -288,6 +311,11 @@ function AttendanceHistory() {
           </button>
         </div>
       </div>
+
+      {isAdminOrManager && approvedLeaveByDate.length > 0 && <section className="ah-card ah-approved-leave">
+        <div className="ah-card__head"><h2 className="ah-card__title">Đơn xin nghỉ đã duyệt trong tháng</h2></div>
+        <div className="ah-approved-leave__list">{approvedLeaveByDate.map(([date, names]) => <div key={date}><strong>{displayDate(date)}</strong><span>{names.join(', ')}</span></div>)}</div>
+      </section>}
 
       <section className="ah-card">
         {historyError && <p role="alert" className="ah-error">{historyError}</p>}

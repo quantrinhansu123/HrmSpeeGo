@@ -102,16 +102,18 @@ function AttendanceCorrections() {
               <div><span>Giờ vào</span><strong>{displayTime(request.originalCheckIn)}</strong><i aria-hidden="true">→</i><strong>{proposedTime(request, 'requestedCheckIn')}</strong></div>
               <div><span>Giờ ra</span><strong>{displayTime(request.originalCheckOut)}</strong><i aria-hidden="true">→</i><strong>{proposedTime(request, 'requestedCheckOut')}</strong></div>
             </div>
-            <div className="attendance-corrections__reason"><strong>Lý do nhân viên</strong><p>{request.reason || '—'}</p></div>
-            {request.evidenceUrl && <div className="attendance-corrections__reason"><strong>Ảnh minh chứng</strong><p><a href={request.evidenceUrl} target="_blank" rel="noopener noreferrer">Xem ảnh</a></p></div>}
+            <div className="attendance-corrections__decision-row">
+              <div className="attendance-corrections__reason attendance-corrections__reason--inline"><strong>Lý do nhân viên</strong><p>{request.reason || '—'}</p></div>
+            {request.evidenceUrl && <div className="attendance-corrections__reason attendance-corrections__reason--inline attendance-corrections__evidence"><strong>Ảnh minh chứng</strong><p><a href={request.evidenceUrl} target="_blank" rel="noopener noreferrer">Xem ảnh</a></p></div>}
             {request.comment && !pending && <div className="attendance-corrections__reason"><strong>Phản hồi duyệt</strong><p>{request.comment}</p></div>}
-            {pending && <>
+            {pending && <div className="attendance-corrections__review-row">
               <label className="attendance-corrections__comment">Ghi chú {"(bắt buộc nếu từ chối)"}<textarea rows="2" value={comments[request.id] || ''} onChange={event => setComments(current => ({ ...current, [request.id]: event.target.value }))} placeholder="Ghi chú cho nhân viên…" /></label>
               <div className="attendance-corrections__actions">
                 <button type="button" className="is-reject" disabled={Boolean(workingId)} onClick={() => decide(request, 'rejected')}>{workingId === request.id ? 'Đang xử lý…' : 'Từ chối'}</button>
                 <button type="button" className="is-approve" disabled={Boolean(workingId)} onClick={() => decide(request, 'approved')}>{workingId === request.id ? 'Đang xử lý…' : 'Duyệt và cập nhật công'}</button>
               </div>
-            </>}
+            </div>}
+            </div>
           </article>
         })}
       </section>}
