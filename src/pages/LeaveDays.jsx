@@ -7,6 +7,8 @@ import { getCompanyIdForUser } from '../utils/companyContext'
 import { formatLeaveDate } from '../utils/leaveDays'
 import { leaveDaysOutsideRequests } from '../utils/approvalLeave'
 import { addDuplicateEmployeeCodeSuffixes } from '../utils/employeeCode'
+import { isLeaveRequest } from '../utils/approvalLeave'
+import { listRequestLeaveDates } from '../utils/approvalPolicy'
 import './LeaveDays.css'
 
 const UNASSIGNED_DEPARTMENT = 'Chưa có phòng ban'
@@ -88,6 +90,17 @@ function LeaveDays({ request = null, requests = null }) {
     () => departmentGroups.flatMap(group => group.items.map(record => record.id)),
     [departmentGroups]
   )
+  const approvedLeaveByDate = useMemo(() => {
+    if (!canViewAll || requestId || !requests) return []
+    const grouped = new Map()
+    requests.filter(item => item.status === 'approved' && isLeaveRequest(item)).forEach(item => {
+      listRequestLeaveDates(item).forEach(date => {
+        if (!grouped.has(date)) grouped.set(date, [])
+        grouped.get(date).push(item)
+      })
+    })
+    return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))
+  }, [canViewAll, requestId, requests])
   const selectedVisibleCount = visibleIds.filter(id => selectedIds.has(id)).length
   const allVisibleSelected = visibleIds.length > 0 && selectedVisibleCount === visibleIds.length
 
@@ -153,6 +166,14 @@ function LeaveDays({ request = null, requests = null }) {
   return <div className="leave-days-page leave-days-page--embedded">
     {error && <div className="leave-days-message is-error" role="alert">{error}</div>}
     {notice && <div className="leave-days-message is-success" role="status">{notice}</div>}
+
+    {canViewAll && !requestId && approvedLeaveByDate.length > 0 && <section className="leave-days-list">
+      <div className="leave-days-list-head"><div><h2>Đơn nghỉ phép đã duyệt theo ngày</h2><p className="leave-days-muted">Theo dõi nhân sự đã được duyệt nghỉ, sắp xếp theo ngày.</p></div></div>
+      <div className="leave-days-groups">{approvedLeaveByDate.map(([date, items]) => <section className="leave-days-group" key={date}>
+        <div className="leave-days-group-head"><h3>{formatLeaveDate(date)}</h3><span>{items.length} nhân sự</span></div>
+        <ul className="leave-days-approved-list">{items.map(item => <li key={`${date}-${item.id}`}><strong>{item.requesterName || item.employeeName || 'Nhân sự'}</strong><span>{item.subject || item.leaveReason || 'Đã duyệt nghỉ phép'}</span></li>)}</ul>
+      </section>)}</div>
+    </section>}
 
     <section className="leave-days-list">
       <div className="leave-days-list-head">

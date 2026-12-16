@@ -1231,7 +1231,7 @@ function Approvals() {
         removed = (data || []).map((row) => String(row.id || '').replace(/^approvalRequests::/, ''))
       }
       if (removed.length < ids.length) {
-        throw new Error('Không xóa hết đề xuất đã chọn. Hãy chạy file supabase/migrations/20261004130000_delete_finished_approvals.sql trong SQL Editor.')
+        throw new Error('Không xóa hết đề xuất đã chọn. Hãy chạy migration supabase/migrations/20261215120000_admin_delete_finished_approvals.sql trong SQL Editor.')
       }
       const removedIds = new Set(removed.map(String))
       setRequests((current) => current.filter((request) => !removedIds.has(String(request.id))))
@@ -3148,7 +3148,7 @@ function Approvals() {
               </button>
             </div>
 
-            {subFilter === 'done' && activeList.length > 0 && (
+            {subFilter === 'done' && activeList.length > 0 && ['admin', 'hr'].includes(String(me?.role || '').toLowerCase()) && (
               <div className="apv-done-toolbar">
                 <label>
                   <input

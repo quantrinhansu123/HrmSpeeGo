@@ -73,6 +73,9 @@
 .leave-days-adjust-form small, .leave-days-adjust-form label span { font-weight: 400; color: #64748b; }
 .leave-days-pending-files { display: grid; gap: 8px; padding-left: 20px; overflow-wrap: anywhere; }
 .leave-days-pending-files .btn { margin-left: 8px; }
+.leave-days-approved-list { display: grid; gap: 8px; margin: 0; padding: 12px 18px; list-style: none; }
+.leave-days-approved-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border-radius: 8px; background: #f0fdf4; }
+.leave-days-approved-list li span { color: #475569; }
 .attachment-links { display: grid; gap: 6px; margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .leave-days-dialog { padding: 16px; } }
 @media (max-width: 640px) {
