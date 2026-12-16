@@ -52,7 +52,6 @@ const changeMonth = (month, offset) => {
 function MyAttendance() {
   const { user } = useAuth()
   const employeeId = String(user.id)
-  const isAdminOverview = user?.role === 'admin'
   const [logs, setLogs] = useState([])
   const [approvalRequests, setApprovalRequests] = useState([])
   const [attendanceSettings, setAttendanceSettings] = useState(() => normalizeAttendanceShiftSettings())
@@ -152,6 +151,17 @@ function MyAttendance() {
     .sort((a, b) => dateValue(a).localeCompare(dateValue(b))), [attendanceSettings, logs, month, user])
   const summary = useMemo(() => buildAttendanceSummary({ attendanceLogs: logs, employees: [user], month, attendanceSettings, approvalRequests }).find(row => String(row.employeeId) === employeeId), [attendanceSettings, approvalRequests, employeeId, logs, month, user])
   const calendarDays = useMemo(() => monthCalendarDays({ month, logs: monthLogs, leaves, shifts, holidays: attendanceSettings.holidays, today: todayLocalDate() }), [month, monthLogs, leaves, shifts, attendanceSettings.holidays])
+  const monthlyLeaveRows = useMemo(() => approvalRequests.flatMap(request => {
+    if (!['approved', 'pending'].includes(request.status) || !isPaidLeaveRequest(request)) return []
+    return listApprovedDates(request).filter(date => date.startsWith(month)).map(date => ({
+      id: `${request.id || request.requesterId}-${date}`,
+      date,
+      name: request.requesterName || request.employeeName || 'Nhân viên',
+      status: request.status,
+      type: request.leaveType || 'Có lương',
+      reason: request.reason || request.leaveReason || request.subject || ''
+    }))
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'vi')), [approvalRequests, month])
 
   const openCorrectionForm = log => {
     const pairs = punchesForLog(log)
@@ -253,13 +263,8 @@ function MyAttendance() {
           <div className="my-attendance__calendar-grid">
             {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(day => <strong className="my-attendance__calendar-weekday" key={day}>{day}</strong>)}
           {calendarDays.map(({ date, day, weekday, status, label, notes }) => {
-            const leaveRequests = approvalRequests.filter(request => ['approved', 'pending'].includes(request.status) && isPaidLeaveRequest(request) && listApprovedDates(request).includes(date))
-            const approvedLeaveNames = leaveRequests.filter(request => request.status === 'approved').map(request => request.requesterName || request.employeeName || 'Nhân viên')
-            const pendingLeaveNames = leaveRequests.filter(request => request.status === 'pending').map(request => request.requesterName || request.employeeName || 'Nhân viên')
-            return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={`${date}: ${label}${notes.length ? `, ${notes.join(', ')}` : ''}${approvedLeaveNames.length ? `, Đã duyệt nghỉ: ${approvedLeaveNames.join(', ')}` : ''}${pendingLeaveNames.length ? `, Có đơn xin nghỉ chờ duyệt: ${pendingLeaveNames.join(', ')}` : ''}`}>
+            return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={`${date}: ${label}${notes.length ? `, ${notes.join(', ')}` : ''}`}>
               <strong>{day}</strong><span>{label}</span>{notes.map((note, index) => <small key={index}>{note}</small>)}
-              {isAdminOverview && approvedLeaveNames.length > 0 && <small className="my-attendance__approved-leave">Đã duyệt nghỉ ({approvedLeaveNames.length}): {approvedLeaveNames.join(', ')}</small>}
-              {isAdminOverview && pendingLeaveNames.length > 0 && <small className="my-attendance__pending-leave">Có đơn xin nghỉ ({pendingLeaveNames.length}): {pendingLeaveNames.join(', ')}</small>}
             </div>
           })}
           </div>
@@ -297,6 +302,16 @@ function MyAttendance() {
                 )) : <tr><td colSpan="7" className="my-attendance__empty">Chưa có dữ liệu tổng hợp.</td></tr>}
               </tbody>
             </table>
+          </div>
+          <div className="my-attendance__leave-month">
+            <h4>Nhân sự nghỉ trong tháng {month}</h4>
+            <div className="my-attendance__summary-table-wrap"><table>
+              <thead><tr><th>Ngày nghỉ</th><th>Nhân viên</th><th>Loại nghỉ</th><th>Trạng thái</th><th>Lý do</th></tr></thead>
+              <tbody>{monthlyLeaveRows.length ? monthlyLeaveRows.map(row => <tr key={row.id}>
+                <td>{new Date(`${row.date}T00:00:00`).toLocaleDateString('vi-VN')}</td><td>{row.name}</td><td>{row.type}</td>
+                <td><span className={`my-attendance__leave-status is-${row.status}`}>{row.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}</span></td><td>{row.reason || '—'}</td>
+              </tr>) : <tr><td colSpan="5" className="my-attendance__empty">Không có đơn nghỉ trong tháng này.</td></tr>}</tbody>
+            </table></div>
           </div>
         </section>
         <section className="card my-attendance__table-card"><h3>Chi tiết chấm công</h3><div className="my-attendance__table-wrap"><table><thead><tr><th>Ngày</th><th>Thứ</th><th>Ca</th><th>Lượt vào/ra</th><th>Công</th><th>Giờ</th><th>Đi muộn</th><th>Về sớm</th><th>Ký hiệu</th><th>Điều chỉnh</th></tr></thead><tbody>
