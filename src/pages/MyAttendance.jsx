@@ -75,14 +75,38 @@ function MyAttendance() {
   const [correctionSubmitting, setCorrectionSubmitting] = useState(false)
 
   useEffect(() => {
-    let active = true
-    setPointEvents([]); setPointError(''); setPointsLoading(true)
-    loadMyAttendancePointEvents(employeeId, month).then(events => {
-      if (active) setPointEvents(events)
-    }).catch(requestError => {
-      if (active) setPointError(requestError.message || 'Chưa tải được ghi nhận chuyên cần.')
-    }).finally(() => { if (active) setPointsLoading(false) })
-    return () => { active = false }
+    let currentRequest = 0
+    let requestInProgress = false
+    const refreshPoints = async () => {
+      if (document.visibilityState === 'hidden' || requestInProgress) return
+      const request = ++currentRequest
+      requestInProgress = true
+      try {
+        const events = await loadMyAttendancePointEvents(employeeId, month)
+        if (request === currentRequest) {
+          setPointEvents(events)
+          setPointError('')
+        }
+      } catch (requestError) {
+        if (request === currentRequest) setPointError(requestError.message || 'Chưa tải được ghi nhận chuyên cần.')
+      } finally {
+        requestInProgress = false
+        if (request === currentRequest) setPointsLoading(false)
+      }
+    }
+    setPointEvents([])
+    setPointError('')
+    setPointsLoading(true)
+    refreshPoints()
+    const refreshInterval = window.setInterval(refreshPoints, 30_000)
+    window.addEventListener('focus', refreshPoints)
+    document.addEventListener('visibilitychange', refreshPoints)
+    return () => {
+      currentRequest++
+      window.clearInterval(refreshInterval)
+      window.removeEventListener('focus', refreshPoints)
+      document.removeEventListener('visibilitychange', refreshPoints)
+    }
   }, [employeeId, month])
 
   useEffect(() => {
@@ -275,7 +299,7 @@ function MyAttendance() {
         {isAttendancePointsMonth(month) && <section className="card my-attendance__requests-card" aria-label="Thông báo điểm chuyên cần">
           <h3>Điểm chuyên cần tháng {month}</h3>
           {pointsLoading ? <p>Đang tải ghi nhận HCNS...</p> : pointError ? <p role="alert">{pointError}</p> : <>
-            <p><strong>{summarizeEmployeePoints(pointEvents, employeeId).remainingPoints}/100 điểm</strong> · Điểm trừ được áp dụng ngay, không cần duyệt. Điểm dùng xét phúc lợi chuyên cần ngoài lương.</p>
+            <p><strong>{summarizeEmployeePoints(pointEvents, employeeId).remainingPoints}/100 điểm</strong> · Theo bảng điểm HCNS đã lưu. Điểm dùng xét phúc lợi chuyên cần ngoài lương.</p>
             {pointEvents.length ? <div className="my-attendance__requests-list">{pointEvents.map(event => <article key={event.id} className="my-attendance__request-row">
               <div><strong>{new Date(`${event.date}T00:00:00`).toLocaleDateString('vi-VN')}</strong><span>{event.content}</span></div>
               <span>{event.reviewStatus === 'exempt' ? 'Được miễn điểm' : `Trừ ${event.points} điểm`}</span>
