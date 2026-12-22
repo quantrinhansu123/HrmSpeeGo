@@ -143,7 +143,7 @@ export default function AttendancePoints({ month, onMonthChange }) {
     try {
       const next = await saveAttendancePointMonth(month, state.rows, state.benefits, state.version)
       setState(next); setDirty(false)
-      setNotice('Đã lưu và áp dụng điểm trừ. Nhân viên xem tại Bảng công cá nhân.')
+      setNotice('Đã lưu bảng điểm. Bảng công cá nhân dùng các trạng thái trừ điểm và miễn điểm đã lưu.')
     } catch (requestError) { setError(requestError.message || 'Không lưu được bảng điểm.') } finally { setSaving(false) }
   }
   const exportReport = async () => {
@@ -188,7 +188,7 @@ export default function AttendancePoints({ month, onMonthChange }) {
             const group = event.target.value
             setState(current => ({ ...current, benefits: { ...current.benefits, [employee.id]: group } })); setDirty(true)
           }}>{ATTENDANCE_BENEFIT_GROUPS.map(group => <option key={group.key} value={group.key}>{group.label}</option>)}</select></label>
-          <p><b>{employee.remainingPoints}/100 điểm</b> · đã trừ {employee.deductedPoints} điểm</p>
+          <p><b>{employee.remainingPoints}/100 điểm</b> · {dirty ? `dự kiến trừ ${employee.deductedPoints} điểm` : `đã trừ ${employee.deductedPoints} điểm`}</p>
           <p>Phúc lợi dự kiến: <b>{employee.benefitAmount === null ? 'Chưa xác định nhóm' : `${number(employee.benefitAmount)} đ`}</b></p>
           {employee.needsDisciplineReview && <p className="attendance-points-warning">Chuyển HCNS xem xét tần suất: {employee.frequencyCount} lần / {employee.absenceDays} ngày nghỉ không phép. Không tự áp kỷ luật.</p>}
           <details className="attendance-points-details" open={expandedEmployees.has(String(employee.id))} onToggle={event => {

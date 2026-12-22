@@ -81,7 +81,7 @@ test('snapshot giữ từng lượt trong cùng ngày, không chọn mức đi�
   assert.ok(events.every(event=>event.points===10 && event.minutes===20))
   assert.equal(new Set(events.map(event=>event.id)).size,2)
 })
-test('tổng hợp lại giữ miễn và ghi chú, đổi thời lượng áp dụng ngay điểm mới', () => {
+test('tổng hợp lại giữ miễn điểm khi thời lượng của cùng sự kiện thay đổi', () => {
   const initial = buildAttendancePointEvents([{employeeId:'e1',days:{'2026-11-02':{late:true,lateMinutes:20}}}])
   const reviewed = initial.map(row=>({...row,reviewStatus:'exempt',note:'Đã báo đúng hạn'}))
   const manual = make('conduct',0,{id:'manual'})
@@ -89,9 +89,13 @@ test('tổng hợp lại giữ miễn và ghi chú, đổi thời lượng áp d
   assert.equal(same.length,2)
   assert.equal(same.find(row=>row.source==='auto').reviewStatus,'exempt')
   assert.equal(same.find(row=>row.source==='auto').note,'Đã báo đúng hạn')
-  const changed=mergeAttendancePointEvents(reviewed,[{...initial[0],minutes:29}])
-  assert.equal(changed[0].reviewStatus,'confirmed')
-  assert.match(changed[0].note,/thay đổi/)
+  const changedEvent = {...initial[0], minutes:30, ...pointRuleForEvent('late',30)}
+  const changed = mergeAttendancePointEvents(reviewed,[changedEvent])
+  assert.equal(changed[0].reviewStatus,'exempt')
+  assert.equal(changed[0].note,'Đã báo đúng hạn')
+  assert.equal(summarizeEmployeePoints(changed,'e1').remainingPoints,100)
+  const confirmed = mergeAttendancePointEvents(initial,[changedEvent])
+  assert.equal(summarizeEmployeePoints(confirmed,'e1').remainingPoints,80)
   assert.deepEqual(mergeAttendancePointEvents([...reviewed,manual],[]).map(row=>row.id),['manual'])
 })
 test('không cần ghi nhận để trừ ngay; miễn cần lý do; kiểm tra ngày, điểm, số lần nghỉ và giải trình', () => {

@@ -106,11 +106,11 @@ export const mergeAttendancePointEvents = (existing = [], generated = []) => {
     const saved = previous.get(row.id)
     if (!saved) return normalizePointEvent(row)
     const sameEvent = saved.employeeId === row.employeeId && saved.date === row.date && saved.eventType === row.eventType
-    const unchanged = sameEvent && Number(saved.minutes) === Number(row.minutes)
+    const keepReview = sameEvent && (saved.reviewStatus === 'exempt' || Number(saved.minutes) === Number(row.minutes))
     return normalizePointEvent({
       ...row,
       ...(sameEvent && saved.pointsOverridden ? { points: saved.points, pointsOverridden: true } : {}),
-      ...(unchanged ? { note: saved.note, reviewStatus: saved.reviewStatus, reviewedAt: saved.reviewedAt, reviewedBy: saved.reviewedBy } : {
+      ...(keepReview ? { note: saved.note, reviewStatus: saved.reviewStatus, reviewedAt: saved.reviewedAt, reviewedBy: saved.reviewedBy } : {
         note: 'Dữ liệu chấm công đã thay đổi; đã cập nhật điểm trừ.', reviewStatus: 'confirmed', reviewedAt: null, reviewedBy: null
       })
     })
