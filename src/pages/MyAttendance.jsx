@@ -58,6 +58,7 @@ function MyAttendance() {
   const [approvalRequests, setApprovalRequests] = useState([])
   const [attendanceSettings, setAttendanceSettings] = useState(() => normalizeAttendanceShiftSettings())
   const [month, setMonth] = useState(() => todayLocalDate().slice(0, 7))
+  const [selectedLeaveDate, setSelectedLeaveDate] = useState('')
   const [leaves, setLeaves] = useState([])
   const [shifts, setShifts] = useState([])
   const [calendarError, setCalendarError] = useState('')
@@ -197,6 +198,13 @@ function MyAttendance() {
     })
     return grouped
   }, [monthlyLeaveRows])
+  const leaveDateFilter = selectedLeaveDate.startsWith(`${month}-`) ? selectedLeaveDate : ''
+  const visibleLeaveRows = leaveDateFilter ? monthlyLeaveRows.filter(row => row.date === leaveDateFilter) : monthlyLeaveRows
+
+  const showLeaveDate = date => {
+    setSelectedLeaveDate(date)
+    document.getElementById('attendance-leave-summary')?.scrollIntoView({ block: 'nearest' })
+  }
 
   const openCorrectionForm = log => {
     const pairs = punchesForLog(log)
@@ -301,7 +309,9 @@ function MyAttendance() {
             const leaveCountLabel = isAdminOverview ? `${leaveCountByDate.get(date)?.size ?? 0} nhân viên nghỉ` : ''
             return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={[`${date}: ${label}`, ...notes, leaveCountLabel].filter(Boolean).join(', ')}>
               <strong>{day}</strong><span>{label}</span>{notes.map((note, index) => <small key={index}>{note}</small>)}
-              {leaveCountLabel && <small className="my-attendance__leave-count">{leaveCountLabel}</small>}
+              {leaveCountLabel && (leaveCountByDate.has(date)
+                ? <button type="button" className="my-attendance__month-link my-attendance__leave-count" aria-label={`${leaveCountLabel} ngày ${new Date(`${date}T00:00:00`).toLocaleDateString('vi-VN')}`} onClick={() => showLeaveDate(date)}>{leaveCountLabel}</button>
+                : <small className="my-attendance__leave-count">{leaveCountLabel}</small>)}
             </div>
           })}
           </div>
@@ -340,11 +350,12 @@ function MyAttendance() {
               </tbody>
             </table>
           </div>
-          <div className="my-attendance__leave-month">
-            <h4>Nhân sự nghỉ trong tháng {month}</h4>
+          <div className="my-attendance__leave-month" id="attendance-leave-summary">
+            <h4>{leaveDateFilter ? `Nhân sự nghỉ ngày ${new Date(`${leaveDateFilter}T00:00:00`).toLocaleDateString('vi-VN')}` : `Nhân sự nghỉ trong tháng ${month}`}</h4>
+            {leaveDateFilter && <button type="button" className="my-attendance__month-link" onClick={() => setSelectedLeaveDate('')}>Xem cả tháng</button>}
             <div className="my-attendance__summary-table-wrap"><table>
               <thead><tr><th>Ngày nghỉ</th><th>Nhân viên</th><th>Loại nghỉ</th><th>Trạng thái</th><th>Lý do</th></tr></thead>
-              <tbody>{monthlyLeaveRows.length ? monthlyLeaveRows.map(row => <tr key={row.id}>
+              <tbody>{visibleLeaveRows.length ? visibleLeaveRows.map(row => <tr key={row.id}>
                 <td>{new Date(`${row.date}T00:00:00`).toLocaleDateString('vi-VN')}</td><td>{row.name}</td><td>{row.type}</td>
                 <td><span className={`my-attendance__leave-status is-${row.status}`}>{row.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}</span></td><td>{row.reason || '—'}</td>
               </tr>) : <tr><td colSpan="5" className="my-attendance__empty">Không có đơn nghỉ trong tháng này.</td></tr>}</tbody>

@@ -2380,7 +2380,7 @@ function Approvals() {
             <div className="apv-actionbar">
               <button
                 className="apv-btn apv-btn--primary"
-                disabled={submitting || readingAttachments || selectedTemplateUsage.limitReached || leaderLoading || (isEmployee && !teamLeader) || (selectedTemplateUsesLeaveDates && leaveType === 'paid' && (balanceLoading || leaveMonthlyUsageLoading))}
+                disabled={submitting || readingAttachments || selectedTemplateUsage.limitReached || leaderLoading || (isEmployee && !teamLeader) || (selectedTemplateUsesLeaveDates && leaveType === 'paid' && balanceLoading)}
                 onClick={handleSubmitRequest}
               >
                 {submitting ? (
