@@ -232,7 +232,8 @@ function Approvals() {
 
   const view = searchParams.get('view') || 'list'
   const tab = searchParams.get('tab') || 'inbox'
-  const subFilter = searchParams.get('filter') || 'todo' // todo | done
+  const canShowAllRequests = String(authUser?.role || '').toLowerCase() === 'admin' && ['inbox', 'admin'].includes(tab)
+  const subFilter = searchParams.get('filter') || (canShowAllRequests ? 'all' : 'todo')
   const leaveOnly = searchParams.get('type') === 'leave'
   const selectedId = searchParams.get('id') || null
   const templateParam = searchParams.get('template') || ''
@@ -379,18 +380,18 @@ function Approvals() {
     }, { replace })
   }
 
-  const setTabNav = (nextTab, nextFilter = 'todo') =>
+  const setTabNav = (nextTab) =>
     navigateApv({
       tab: nextTab,
       view: null,
       id: null,
       template: null,
       tplId: null,
-      filter: nextFilter === 'todo' ? null : nextFilter
+      filter: null
     })
 
   const setSubFilterNav = (nextFilter) =>
-    navigateApv({ filter: nextFilter === 'todo' ? null : nextFilter })
+    navigateApv({ filter: nextFilter })
 
   useEffect(() => {
     try {
@@ -948,7 +949,7 @@ function Approvals() {
     return true
   })
 
-  const activeList = (subFilter === 'todo' ? todoList : doneList)
+  const activeList = (subFilter === 'all' && canShowAllRequests ? baseList : subFilter === 'done' ? doneList : todoList)
     .filter((r) => {
       if (!search.trim()) return true
       const q = normalizeString(search)
@@ -3140,6 +3141,9 @@ function Approvals() {
             ) : (
               <>
             <div className="apv-chips">
+              {canShowAllRequests && <button type="button" className={`apv-chip ${subFilter === 'all' ? 'active' : ''}`} onClick={() => setSubFilterNav('all')}>
+                Tất cả ({baseList.length})
+              </button>}
               <button className={`apv-chip apv-chip--todo ${subFilter === 'todo' ? 'active' : ''}`} onClick={() => setSubFilterNav('todo')}>
                 <i className="fas fa-inbox"></i> {tab === 'admin' || seesWholeInbox ? 'Đang xử lý' : 'Cần làm'} ({todoList.length})
               </button>

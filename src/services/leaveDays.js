@@ -17,7 +17,7 @@ const throwLeaveError = error => {
   throw error
 }
 
-export const loadLeaveDays = async ({ companyId, employeeId, approvalRequestId }) => {
+export const loadLeaveDays = async ({ companyId, employeeId, approvalRequestId, fromDate, toDate, approvedRequestsOnly = false }) => {
   if (!companyId) throw new Error('Thiếu mã công ty.')
   const rows = []
   for (let from = 0; ; from += PAGE_SIZE) {
@@ -25,6 +25,12 @@ export const loadLeaveDays = async ({ companyId, employeeId, approvalRequestId }
       .select(SUMMARY_COLUMNS)
       .eq('company_id', companyId)
     if (employeeId) query = query.eq('employee_id', employeeId)
+    if (approvedRequestsOnly) {
+      query = query.eq('status', 'approved').not('approval_request_id', 'is', null)
+      if (fromDate && toDate) {
+        query = query.or(`and(leave_date.gte.${fromDate},leave_date.lte.${toDate}),and(original_leave_date.gte.${fromDate},original_leave_date.lte.${toDate})`)
+      }
+    }
     if (approvalRequestId) query = query.eq('approval_request_id', `approvalRequests::${String(approvalRequestId).replace(/^approvalRequests::/, '')}`)
     const { data, error } = await query
       .order('leave_date', { ascending: false })

@@ -13,7 +13,7 @@ import { getCompanyIdForUser } from '../utils/companyContext'
 import { todayLocalDate } from '../utils/leaveDays'
 import { monthCalendarDays } from '../utils/personalCalendar'
 import { listRequestLeaveDates as listApprovedDates } from '../utils/approvalPolicy'
-import { isLeaveRequest } from '../utils/approvalLeave'
+import { isLeaveRequest, leaveRequestId } from '../utils/approvalLeave'
 import {
   applyCalculatedAttendanceTiming,
   formatAttendanceTime,
@@ -53,9 +53,13 @@ const changeMonth = (month, offset) => {
 function MyAttendance() {
   const { user } = useAuth()
   const employeeId = String(user.id)
+  const companyId = user.company_id || user.companyId || getCompanyIdForUser(user)
   const isAdminOverview = ['admin', 'hr', 'ban-gd', 'manager'].includes(String(user?.role || '').toLowerCase())
   const [logs, setLogs] = useState([])
   const [approvalRequests, setApprovalRequests] = useState([])
+  const [linkedLeaveDays, setLinkedLeaveDays] = useState([])
+  const [leaveSummaryStatus, setLeaveSummaryStatus] = useState('loading')
+  const [leaveSummaryReload, setLeaveSummaryReload] = useState(0)
   const [attendanceSettings, setAttendanceSettings] = useState(() => normalizeAttendanceShiftSettings())
   const [month, setMonth] = useState(() => todayLocalDate().slice(0, 7))
   const [selectedLeaveDate, setSelectedLeaveDate] = useState('')
@@ -114,14 +118,52 @@ function MyAttendance() {
 
   useEffect(() => {
     let active = true
+    let inFlight = false
+    const refreshApprovals = async () => {
+      if (inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
+      try {
+        const lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()
+        const [data, leaveDays] = await Promise.all([
+          fbGet('hr/approvalRequests'),
+          loadLeaveDays({
+            companyId, employeeId: isAdminOverview ? undefined : employeeId,
+            fromDate: `${month}-01`, toDate: `${month}-${lastDay}`, approvedRequestsOnly: true
+          }).catch(error => {
+            console.error('Không tải được ngày nghỉ liên kết với đề xuất:', error)
+            return []
+          })
+        ])
+        if (!active) return
+        setApprovalRequests(Object.entries(data || {}).map(([id, request]) => ({ ...request, id })))
+        setLinkedLeaveDays(leaveDays)
+        setLeaveSummaryStatus('ready')
+      } catch (requestError) {
+        console.error('Không tải được đề xuất nghỉ phép:', requestError)
+        if (active) setLeaveSummaryStatus('error')
+      } finally {
+        inFlight = false
+      }
+    }
+    setLeaveSummaryStatus('loading')
+    refreshApprovals()
+    window.addEventListener('focus', refreshApprovals)
+    document.addEventListener('visibilitychange', refreshApprovals)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refreshApprovals)
+      document.removeEventListener('visibilitychange', refreshApprovals)
+    }
+  }, [companyId, employeeId, isAdminOverview, month, leaveSummaryReload])
+
+  useEffect(() => {
+    let active = true
     setLoading(true)
     Promise.all([
       fbGetAttendanceByEmployee(user),
-      fbGet('hr/attendanceSettings/default'),
-      fbGet('hr/approvalRequests')
-    ]).then(([data, storedSettings, approvalData]) => {
+      fbGet('hr/attendanceSettings/default')
+    ]).then(([data, storedSettings]) => {
       if (!active) return
-      setApprovalRequests(Object.entries(approvalData || {}).map(([id, request]) => ({ ...request, id: request?.id || id })))
       setAttendanceSettings(normalizeAttendanceShiftSettings(storedSettings))
       const nextLogs = data ? Object.entries(data).map(([id, value]) => ({ ...value, id })) : []
       setLogs(nextLogs)
@@ -178,18 +220,42 @@ function MyAttendance() {
     .sort((a, b) => dateValue(a).localeCompare(dateValue(b))), [attendanceSettings, logs, month, user])
   const summary = useMemo(() => buildAttendanceSummary({ attendanceLogs: logs, employees: [user], month, attendanceSettings, approvalRequests }).find(row => String(row.employeeId) === employeeId), [attendanceSettings, approvalRequests, employeeId, logs, month, user])
   const calendarDays = useMemo(() => monthCalendarDays({ month, logs: monthLogs, leaves, shifts, holidays: attendanceSettings.holidays, today: todayLocalDate() }), [month, monthLogs, leaves, shifts, attendanceSettings.holidays])
-  const monthlyLeaveRows = useMemo(() => approvalRequests.flatMap(request => {
-    if (request.status !== 'approved' || !isLeaveRequest(request)) return []
-    return listApprovedDates(request).filter(date => date.startsWith(month)).map(date => ({
-      id: `${request.id || request.requesterId}-${date}`,
-      employeeKey: String(request.requesterId || request.requesterCode || request.employeeCode || request.requesterName || request.employeeName || request.id),
-      date,
-      name: request.requesterName || request.employeeName || 'Nhân viên',
-      status: request.status,
-      type: request.leaveType || 'Có lương',
-      reason: request.reason || request.leaveReason || request.subject || ''
-    }))
-  }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'vi')), [approvalRequests, month])
+  const monthlyLeaveRows = useMemo(() => {
+    const rows = approvalRequests.flatMap(request => {
+      if (request.status !== 'approved' || !isLeaveRequest(request)) return []
+      return listApprovedDates(request).filter(date => date.startsWith(month)).map(date => ({
+        id: `${request.id || request.requesterId}-${date}`,
+        employeeKey: String(request.requesterId || request.requesterCode || request.employeeCode || request.requesterName || request.employeeName || request.id),
+        date,
+        name: request.requesterName || request.employeeName || 'Nhân viên',
+        status: request.status,
+        type: request.leaveType || 'Có lương',
+        reason: request.reason || request.leaveReason || request.subject || ''
+      }))
+    })
+    const byRequestDay = new Map(rows.map(row => [row.id, row]))
+    const effectiveDays = []
+    for (const day of linkedLeaveDays) {
+      const id = leaveRequestId(day.approval_request_id)
+      const originalKey = `${id}-${day.original_leave_date || day.leave_date}`
+      const original = byRequestDay.get(originalKey)
+      byRequestDay.delete(originalKey)
+      if (day.leave_date.slice(0, 7) !== month) continue
+      const effectiveKey = `${id}-${day.leave_date}`
+      effectiveDays.push({
+        ...original,
+        id: effectiveKey,
+        date: day.leave_date,
+        employeeKey: String(day.employee_id),
+        name: day.employee_name || original?.name || 'Nhân viên',
+        status: 'approved',
+        type: original?.type || 'Nghỉ phép',
+        reason: original?.reason || day.reason
+      })
+    }
+    for (const row of effectiveDays) byRequestDay.set(row.id, row)
+    return [...byRequestDay.values()].sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'vi'))
+  }, [approvalRequests, linkedLeaveDays, month])
   const leaveCountByDate = useMemo(() => {
     const grouped = new Map()
     monthlyLeaveRows.forEach(row => {
@@ -306,7 +372,7 @@ function MyAttendance() {
           <div className="my-attendance__calendar-grid">
             {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(day => <strong className="my-attendance__calendar-weekday" key={day}>{day}</strong>)}
           {calendarDays.map(({ date, day, weekday, status, label, notes }) => {
-            const leaveCountLabel = isAdminOverview ? `${leaveCountByDate.get(date)?.size ?? 0} nhân viên nghỉ` : ''
+            const leaveCountLabel = isAdminOverview && leaveSummaryStatus === 'ready' ? `${leaveCountByDate.get(date)?.size ?? 0} nhân viên nghỉ` : ''
             return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={[`${date}: ${label}`, ...notes, leaveCountLabel].filter(Boolean).join(', ')}>
               <strong>{day}</strong><span>{label}</span>{notes.map((note, index) => <small key={index}>{note}</small>)}
               {leaveCountLabel && (leaveCountByDate.has(date)
@@ -353,9 +419,10 @@ function MyAttendance() {
           <div className="my-attendance__leave-month" id="attendance-leave-summary">
             <h4>{leaveDateFilter ? `Nhân sự nghỉ ngày ${new Date(`${leaveDateFilter}T00:00:00`).toLocaleDateString('vi-VN')}` : `Nhân sự nghỉ trong tháng ${month}`}</h4>
             {leaveDateFilter && <button type="button" className="my-attendance__month-link" onClick={() => setSelectedLeaveDate('')}>Xem cả tháng</button>}
+            <button type="button" className="my-attendance__month-link" disabled={leaveSummaryStatus === 'loading'} onClick={() => setLeaveSummaryReload(value => value + 1)}>Tải lại đơn nghỉ</button>
             <div className="my-attendance__summary-table-wrap"><table>
               <thead><tr><th>Ngày nghỉ</th><th>Nhân viên</th><th>Loại nghỉ</th><th>Trạng thái</th><th>Lý do</th></tr></thead>
-              <tbody>{visibleLeaveRows.length ? visibleLeaveRows.map(row => <tr key={row.id}>
+              <tbody>{leaveSummaryStatus !== 'ready' ? <tr><td colSpan="5" className="my-attendance__empty">{leaveSummaryStatus === 'loading' ? 'Đang tải đơn nghỉ đã duyệt…' : 'Không tải được đơn nghỉ đã duyệt. Vui lòng tải lại.'}</td></tr> : visibleLeaveRows.length ? visibleLeaveRows.map(row => <tr key={row.id}>
                 <td>{new Date(`${row.date}T00:00:00`).toLocaleDateString('vi-VN')}</td><td>{row.name}</td><td>{row.type}</td>
                 <td><span className={`my-attendance__leave-status is-${row.status}`}>{row.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}</span></td><td>{row.reason || '—'}</td>
               </tr>) : <tr><td colSpan="5" className="my-attendance__empty">Không có đơn nghỉ trong tháng này.</td></tr>}</tbody>
