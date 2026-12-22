@@ -47,6 +47,7 @@
 .my-attendance__leave-status { display: inline-block; padding: 3px 7px; border-radius: 999px; font-size: .78rem; font-weight: 700; }
 .my-attendance__leave-status.is-approved { color: #166534; background: #dcfce7; }
 .my-attendance__leave-status.is-pending { color: #92400e; background: #fef3c7; }
+.my-attendance__calendar-day .my-attendance__leave-count { color: #0b3d73; font-weight: 700; }
 .my-attendance__month-link { padding: 0; border: 0; color: #0b3d73; background: transparent; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .my-attendance__table-wrap { width: 100%; overflow-x: auto; }
 .my-attendance__table-wrap table { width: 100%; min-width: 960px; border-collapse: collapse; }

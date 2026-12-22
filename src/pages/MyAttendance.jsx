@@ -12,7 +12,8 @@ import { uploadToCloudinary } from '../utils/cloudinary'
 import { getCompanyIdForUser } from '../utils/companyContext'
 import { todayLocalDate } from '../utils/leaveDays'
 import { monthCalendarDays } from '../utils/personalCalendar'
-import { isPaidLeaveRequest, listRequestLeaveDates as listApprovedDates } from '../utils/approvalPolicy'
+import { listRequestLeaveDates as listApprovedDates } from '../utils/approvalPolicy'
+import { isLeaveRequest } from '../utils/approvalLeave'
 import {
   applyCalculatedAttendanceTiming,
   formatAttendanceTime,
@@ -52,6 +53,7 @@ const changeMonth = (month, offset) => {
 function MyAttendance() {
   const { user } = useAuth()
   const employeeId = String(user.id)
+  const isAdminOverview = ['admin', 'hr', 'ban-gd', 'manager'].includes(String(user?.role || '').toLowerCase())
   const [logs, setLogs] = useState([])
   const [approvalRequests, setApprovalRequests] = useState([])
   const [attendanceSettings, setAttendanceSettings] = useState(() => normalizeAttendanceShiftSettings())
@@ -118,7 +120,7 @@ function MyAttendance() {
       fbGet('hr/approvalRequests')
     ]).then(([data, storedSettings, approvalData]) => {
       if (!active) return
-      setApprovalRequests(Object.values(approvalData || {}))
+      setApprovalRequests(Object.entries(approvalData || {}).map(([id, request]) => ({ ...request, id: request?.id || id })))
       setAttendanceSettings(normalizeAttendanceShiftSettings(storedSettings))
       const nextLogs = data ? Object.entries(data).map(([id, value]) => ({ ...value, id })) : []
       setLogs(nextLogs)
@@ -176,9 +178,10 @@ function MyAttendance() {
   const summary = useMemo(() => buildAttendanceSummary({ attendanceLogs: logs, employees: [user], month, attendanceSettings, approvalRequests }).find(row => String(row.employeeId) === employeeId), [attendanceSettings, approvalRequests, employeeId, logs, month, user])
   const calendarDays = useMemo(() => monthCalendarDays({ month, logs: monthLogs, leaves, shifts, holidays: attendanceSettings.holidays, today: todayLocalDate() }), [month, monthLogs, leaves, shifts, attendanceSettings.holidays])
   const monthlyLeaveRows = useMemo(() => approvalRequests.flatMap(request => {
-    if (!['approved', 'pending'].includes(request.status) || !isPaidLeaveRequest(request)) return []
+    if (request.status !== 'approved' || !isLeaveRequest(request)) return []
     return listApprovedDates(request).filter(date => date.startsWith(month)).map(date => ({
       id: `${request.id || request.requesterId}-${date}`,
+      employeeKey: String(request.requesterId || request.requesterCode || request.employeeCode || request.requesterName || request.employeeName || request.id),
       date,
       name: request.requesterName || request.employeeName || 'Nhân viên',
       status: request.status,
@@ -186,6 +189,14 @@ function MyAttendance() {
       reason: request.reason || request.leaveReason || request.subject || ''
     }))
   }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'vi')), [approvalRequests, month])
+  const leaveCountByDate = useMemo(() => {
+    const grouped = new Map()
+    monthlyLeaveRows.forEach(row => {
+      if (!grouped.has(row.date)) grouped.set(row.date, new Set())
+      grouped.get(row.date).add(row.employeeKey)
+    })
+    return grouped
+  }, [monthlyLeaveRows])
 
   const openCorrectionForm = log => {
     const pairs = punchesForLog(log)
@@ -287,8 +298,10 @@ function MyAttendance() {
           <div className="my-attendance__calendar-grid">
             {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(day => <strong className="my-attendance__calendar-weekday" key={day}>{day}</strong>)}
           {calendarDays.map(({ date, day, weekday, status, label, notes }) => {
-            return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={`${date}: ${label}${notes.length ? `, ${notes.join(', ')}` : ''}`}>
+            const leaveCountLabel = isAdminOverview ? `${leaveCountByDate.get(date)?.size ?? 0} nhân viên nghỉ` : ''
+            return <div key={date} className={`my-attendance__calendar-day is-${status}${date === todayLocalDate() ? ' is-today' : ''}`} style={day === 1 ? { gridColumn: weekday + 1 } : undefined} aria-label={[`${date}: ${label}`, ...notes, leaveCountLabel].filter(Boolean).join(', ')}>
               <strong>{day}</strong><span>{label}</span>{notes.map((note, index) => <small key={index}>{note}</small>)}
+              {leaveCountLabel && <small className="my-attendance__leave-count">{leaveCountLabel}</small>}
             </div>
           })}
           </div>
