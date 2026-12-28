@@ -230,12 +230,11 @@ export const summarizeAttendanceDay = (logs, employee = {}, attendanceSettings =
     ).toLowerCase()
 
     hasPunch = hasPunch || (!isSyntheticPunch && (hasCheckIn || hasCheckOut))
-    missingPunch =
-      missingPunch ||
-      status === 'KR' ||
-      status === 'KV'
-    if (['KR', 'KV'].includes(status) && !incompletePairIndexes.length) {
-      missingPunchOccurrences.push({ key: `${sourceLog.id || `log-${logIndex}`}-missing` })
+    if (['KR', 'KV'].includes(status) && (isSyntheticPunch || !hasCheckIn || !hasCheckOut)) {
+      missingPunch = true
+      if (isSyntheticPunch || !incompletePairIndexes.length) {
+        missingPunchOccurrences.push({ key: `${sourceLog.id || `log-${logIndex}`}-missing` })
+      }
     }
     unapprovedAbsence =
       unapprovedAbsence ||

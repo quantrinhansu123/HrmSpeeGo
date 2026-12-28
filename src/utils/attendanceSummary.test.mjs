@@ -2,6 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { attendancePunchPairs, buildAttendanceSummary, hydrateAttendanceSummaryRows, serializeAttendanceSummaryRows, summarizeAttendanceDay } from './attendanceSummary.js'
 
+test('complete real punches take precedence over a stale missing-punch code', () => {
+  for (const kyHieu of ['KR', 'KV']) {
+    const complete = { vao: '08:29', ra: '17:48', kyHieu }
+    assert.equal(summarizeAttendanceDay([complete]).missingPunch, false)
+    assert.equal(summarizeAttendanceDay([{ ...complete, syntheticPunch: true }]).missingPunch, true)
+    assert.equal(summarizeAttendanceDay([{ ...complete, ra: '' }]).missingPunch, true)
+  }
+})
+
 test('saved details preserve all pairs from multiple logs, including an incomplete pair', () => {
   const rows = buildAttendanceSummary({
     attendanceLogs: [
