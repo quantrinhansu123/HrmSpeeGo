@@ -92,7 +92,7 @@ test('lọc Nghỉ phép cập nhật danh sách và số lượng, giữ lọc 
   nodes(tree).find(node => node.type === 'select').props.onChange({ target: { value: 'leave' } })
   tree = render(Approvals)
   assert.equal(nodes(tree).filter(node => node.type === 'article').length, 1)
-  assert.match(textOf(nodes(tree).find(node => node.props.className === 'apv-chips')), /Cần làm \( 1 \)/)
+  assert.match(textOf(nodes(tree).find(node => node.props.className === 'apv-chips')), /Đang xử lý \( 1 \)/)
   assert.match(textOf(nodes(tree).find(node => node.props.className === 'apv-chips')), /Hoàn thành \( 1 \)/)
   nodes(tree).find(node => node.type === 'article').props.onClick()
   assert.equal(new URLSearchParams(router.query).get('type'), 'leave')
@@ -100,12 +100,52 @@ test('lọc Nghỉ phép cập nhật danh sách và số lượng, giữ lọc 
   nodes(tree).find(node => node.props.className === 'apv-topbar__back').props.onClick()
   assert.equal(new URLSearchParams(router.query).get('type'), 'leave')
   tree = render(Approvals)
-  nodes(tree).find(node => node.type === 'button' && textOf(node) === 'Quản trị').props.onClick()
+  nodes(tree).find(node => node.type === 'button' && textOf(node) === 'Gửi đến').props.onClick()
   assert.equal(new URLSearchParams(router.query).get('type'), 'leave')
   tree = render(Approvals)
   nodes(tree).find(node => node.type === 'button' && textOf(node).includes('Tạo đơn xin nghỉ phép')).props.onClick()
   assert.equal(new URLSearchParams(router.query).get('template'), 'leave')
   assert.equal(new URLSearchParams(router.query).get('view'), 'create')
+})
+
+test('Gửi đến tách đề xuất cần duyệt, theo dõi và đã hoàn thành', async (t) => {
+  const previousRequests = store.requests
+  t.after(() => { store.requests = previousRequests })
+  session.user = { id: 'employee', role: 'user', ho_va_ten: 'Lan' }
+  router.query = 'tab=admin'
+  store.requests = {
+    todo: request('todo', { approvalSteps: [{ approverId: 'employee' }] }),
+    watching: request('watching', { followers: [{ id: 'employee' }] }),
+    finished: request('finished', { status: 'approved', followers: [{ id: 'employee' }] })
+  }
+  let tree = await mount(Approvals)
+  const articleText = () => nodes(tree).filter(node => node.type === 'article').map(textOf).join(' ')
+  assert.match(articleText(), /todo/)
+  assert.doesNotMatch(articleText(), /watching|finished/)
+  assert.equal(nodes(tree).some(node => node.type === 'button' && textOf(node) === 'Quản trị'), false)
+  nodes(tree).find(node => node.type === 'button' && textOf(node).startsWith('Theo dõi')).props.onClick()
+  tree = render(Approvals)
+  assert.match(articleText(), /watching/)
+  nodes(tree).find(node => node.type === 'button' && textOf(node).startsWith('Hoàn thành')).props.onClick()
+  tree = render(Approvals)
+  assert.match(articleText(), /finished/)
+})
+
+test('phân trang đề xuất gửi đi và đặt lại trang khi tìm kiếm', async (t) => {
+  const previousRequests = store.requests
+  t.after(() => { store.requests = previousRequests })
+  session.user = { id: 'employee', role: 'user', ho_va_ten: 'Lan' }
+  router.query = 'tab=sent'
+  store.requests = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [i, request(String(i))]))
+  let tree = await mount(Approvals)
+  const articleCount = () => nodes(tree).filter(node => node.type === 'article').length
+  assert.equal(articleCount(), 20)
+  nodes(tree).find(node => node.type === 'button' && textOf(node) === 'Sau').props.onClick()
+  tree = render(Approvals)
+  assert.equal(articleCount(), 1)
+  nodes(tree).find(node => node.props['aria-label'] === 'Tìm kiếm').props.onChange({ target: { value: '20' } })
+  assert.equal(new URLSearchParams(router.query).has('page'), false)
+  assert.equal(nodes(render(Approvals)).filter(node => node.type === 'article').length, 1)
 })
 
 test('chi tiết đơn nghỉ chứa danh sách ngày liên kết; đơn khác không có khối ngày nghỉ', async () => {

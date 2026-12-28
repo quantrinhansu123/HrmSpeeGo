@@ -224,16 +224,102 @@ function emptyStep() {
   return { approverId: '', approverName: '', approverAvatar: '' }
 }
 
+const verdictLabels = {
+  'du-dieu-kien': 'Đủ điều kiện',
+  'khong-du-dieu-kien': 'Không đủ điều kiện'
+}
+
+function ProposalComments({ request, canComment, onSaved }) {
+  const [verdict, setVerdict] = useState('du-dieu-kien')
+  const [reason, setReason] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const comments = request.comments || []
+
+  const submit = async (event) => {
+    event.preventDefault()
+    if (sending) return
+    setSending(true)
+    setError('')
+    try {
+      const result = await supabase.rpc('comment_on_proposal', {
+        p_id: request.id,
+        p_verdict: verdict,
+        p_reason: reason.trim()
+      })
+      if (result.error) throw result.error
+      onSaved(request.id, result.data)
+      setReason('')
+      setVerdict('du-dieu-kien')
+    } catch (cause) {
+      setError(cause?.message || 'Không gửi được góp ý.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <section className="apv-card-block">
+      <h2 className="apv-card-block__title">Góp ý ({comments.length})</h2>
+      {comments.length === 0 ? <p>Chưa có góp ý nào.</p> : (
+        <ul className="apv-comments">
+          {comments.map(comment => (
+            <li key={comment.id}>
+              <Avatar name={comment.authorName} size={28} />
+              <div>
+                <strong>{comment.authorName}</strong>{' '}
+                <span className={`apv-badge ${comment.verdict === 'du-dieu-kien' ? 'apv-badge--approved' : 'apv-badge--rejected'}`}>
+                  {verdictLabels[comment.verdict]}
+                </span>{' '}
+                <small>{formatDateTime(comment.createdAt)}</small>
+                {comment.reason && <p>Lý do: {comment.reason}</p>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canComment && (
+        <form className="apv-comment-form" onSubmit={submit}>
+          <fieldset disabled={sending}>
+            <legend>Kết luận góp ý</legend>
+            {Object.entries(verdictLabels).map(([value, label]) => (
+              <label key={value}>
+                <input type="radio" name="proposal-verdict" value={value}
+                  checked={verdict === value} onChange={() => setVerdict(value)} /> {label}
+              </label>
+            ))}
+          </fieldset>
+          <div className="apv-field">
+            <label htmlFor="proposal-comment-reason">Lý do</label>
+            <textarea id="proposal-comment-reason" rows={3} maxLength={2000}
+              required={verdict === 'khong-du-dieu-kien'} disabled={sending}
+              value={reason} onChange={event => setReason(event.target.value)} />
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" className="apv-btn apv-btn--approve" disabled={sending}>
+            {sending ? 'Đang gửi...' : 'Gửi góp ý'}
+          </button>
+        </form>
+      )}
+    </section>
+  )
+}
+
 function Approvals() {
   const auth = useAuth()
   const authUser = auth?.user || null
   const isEmployee = authUser?.role === 'user'
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const view = searchParams.get('view') || 'list'
-  const tab = searchParams.get('tab') || 'inbox'
-  const canShowAllRequests = String(authUser?.role || '').toLowerCase() === 'admin' && ['inbox', 'admin'].includes(tab)
-  const subFilter = searchParams.get('filter') || (canShowAllRequests ? 'all' : 'todo')
+  const role = String(authUser?.role || '').toLowerCase()
+  const canReview = ['admin', 'hr', 'manager'].includes(role)
+  const canManageTemplates = ['admin', 'hr'].includes(role)
+  const view = searchParams.get('view') || (searchParams.has('id') ? 'detail' : 'list')
+  const requestedTab = searchParams.get('tab')
+  const tab = ['sent', 'templates'].includes(requestedTab) ||
+    (canReview && ['admin', 'stats'].includes(requestedTab)) ? requestedTab : 'inbox'
+  const subFilter = searchParams.get('filter') || 'todo'
+  const canDeleteDone = subFilter === 'done' && (tab === 'sent' || (tab === 'admin' && role === 'admin'))
   const leaveOnly = searchParams.get('type') === 'leave'
   const selectedId = searchParams.get('id') || null
   const templateParam = searchParams.get('template') || ''
@@ -313,6 +399,13 @@ function Approvals() {
       || allTemplates.find((t) => t.id === 'proposal')
       || allTemplates[0]
   }, [templateParam, allTemplates])
+  const usesTeamApproval = isEmployee && (
+    !authUser?.authUserId || isLeaveRequest({
+      templateId: selectedTemplate?.id,
+      templateBaseId: selectedTemplate?.baseId,
+      attendanceSync: getTemplatePolicy(selectedTemplate).attendanceSync
+    })
+  )
 
   // Create-form state
   const [subject, setSubject] = useState('')
@@ -380,18 +473,24 @@ function Approvals() {
     }, { replace })
   }
 
-  const setTabNav = (nextTab) =>
+  const setTabNav = (nextTab) => {
+    setSearch('')
+    setSelectedDoneIds(new Set())
     navigateApv({
       tab: nextTab,
       view: null,
       id: null,
       template: null,
       tplId: null,
-      filter: null
+      filter: null,
+      page: null
     })
+  }
 
-  const setSubFilterNav = (nextFilter) =>
-    navigateApv({ filter: nextFilter })
+  const setSubFilterNav = (nextFilter) => {
+    setSelectedDoneIds(new Set())
+    navigateApv({ filter: nextFilter, page: null })
+  }
 
   useEffect(() => {
     try {
@@ -519,7 +618,6 @@ function Approvals() {
     }
   }, [authUser, employees])
 
-  const canManageTemplates = true
   const isAdmin = String(me?.role || '').toLowerCase() === 'admin'
   const isTeamLeader = Boolean(
     me?.is_leader ||
@@ -528,7 +626,7 @@ function Approvals() {
   )
 
   useEffect(() => {
-    if (view !== 'create' || !isEmployee || loading) return
+    if (view !== 'create' || !usesTeamApproval || loading) return
     const department = String(authUser?.bo_phan || authUser?.department || '').trim()
     const branch = String(authUser?.chi_nhanh || authUser?.branch || '').trim()
     if (!department) {
@@ -570,7 +668,7 @@ function Approvals() {
         : `Phòng ${department} chưa có Leader. Hãy mở hồ sơ một người trong phòng và chọn Leader: Có.`)
     }
     setLeaderLoading(false)
-  }, [view, isEmployee, loading, authUser, employees])
+  }, [view, usesTeamApproval, loading, authUser, employees])
 
   useEffect(() => {
     if (view !== 'create' || !selectedTemplate) return
@@ -756,7 +854,7 @@ function Approvals() {
     [employees]
   )
 
-  const effectiveApproverSteps = isEmployee
+  const effectiveApproverSteps = usesTeamApproval
     ? teamLeader ? [{
         approverId: teamLeader.id,
         approverName: teamLeader.name,
@@ -917,12 +1015,13 @@ function Approvals() {
     return leadsRequester(r)
   }
 
+  const followsRequest = (request) => (request.followers || []).some(person => isMe(person.id, person.name))
   const inboxRequests = useMemo(
     () => isAdmin
       ? requests
       : requests.filter((r) =>
           (r.approvalSteps || []).some((s) => isMe(s.approverId, s.approverName)) ||
-          leadsRequester(r)
+          followsRequest(r) || leadsRequester(r)
         ),
     [requests, me, isAdmin, isTeamLeader, employees]
   )
@@ -934,22 +1033,13 @@ function Approvals() {
   const seesWholeInbox = tab === 'inbox' && (isAdmin || isTeamLeader)
   const baseList = (tab === 'inbox' ? inboxRequests : tab === 'sent' ? sentRequests : requests)
     .filter(request => !leaveOnly || isLeaveRequest(request))
-  const todoList = baseList.filter((r) => {
-    if (r.status !== 'pending') return false
-    if (tab !== 'inbox' || isAdmin) return true
-    if (isTeamLeader) return isMyTurn(r) || leadsRequester(r)
-    return isMyTurn(r)
-  })
-  const doneList = baseList.filter((r) => {
-    if (todoList.includes(r)) return false
-    // "Hoàn thành" in Gửi đến only counts requests this account has personally
-    // approved/rejected — not ones still waiting on someone earlier in the chain.
-    // Admin sees every finished request. A Leader also sees finished requests from their team.
-    if (tab === 'inbox' && !isAdmin && !(isTeamLeader && leadsRequester(r))) return !!myDecidedStep(r)
-    return true
-  })
+  const todoList = baseList.filter(r => r.status === 'pending' && (tab !== 'inbox' || isMyTurn(r)))
+  const watchList = tab === 'inbox' ? baseList.filter(r => r.status === 'pending' && !isMyTurn(r)) : []
+  const doneList = baseList.filter(r => tab === 'inbox'
+    ? Boolean(myDecidedStep(r)) || (r.status !== 'pending' && (followsRequest(r) || seesWholeInbox))
+    : r.status !== 'pending')
 
-  const activeList = (subFilter === 'all' && canShowAllRequests ? baseList : subFilter === 'done' ? doneList : todoList)
+  const activeList = (subFilter === 'done' ? doneList : subFilter === 'watch' ? watchList : todoList)
     .filter((r) => {
       if (!search.trim()) return true
       const q = normalizeString(search)
@@ -961,6 +1051,10 @@ function Approvals() {
     })
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
 
+  const pageSize = 20
+  const pages = Math.max(1, Math.ceil(activeList.length / pageSize))
+  const page = Math.min(pages, Math.max(1, Math.trunc(Number(searchParams.get('page'))) || 1))
+  const pageRows = activeList.slice((page - 1) * pageSize, page * pageSize)
   const selectedRequest = requests.find((r) => r.id === selectedId) || null
 
   // ---- Create form helpers ----
@@ -1014,6 +1108,7 @@ function Approvals() {
   }
 
   const openTemplateForm = (tpl = null) => {
+    if (!canManageTemplates) return
     setTplApproverSearch('')
     setTplFilterBranch('')
     setTplFilterDept('')
@@ -1095,6 +1190,7 @@ function Approvals() {
 
   const saveTemplateForm = async (e) => {
     e?.preventDefault?.()
+    if (!canManageTemplates) return
     const title = (tplForm.title || '').trim()
     if (!title) {
       showToast('Vui lòng nhập tên mẫu')
@@ -1210,29 +1306,16 @@ function Approvals() {
   }
 
   const deleteSelectedDone = async (ids) => {
-    if (!ids.length || deletingDone) return
+    if (!canDeleteDone || !ids.length || deletingDone) return
     if (!window.confirm(`Xóa ${ids.length} đề xuất đã hoàn thành?`)) return
     setDeletingDone(true)
     try {
-      const rpc = await supabase.rpc('delete_approval_requests', { p_ids: ids })
-      const missingFunction = /delete_approval_requests|schema cache|could not find the function/i.test(rpc.error?.message || '')
-      let removed = []
-      if (!rpc.error) {
-        removed = Array.isArray(rpc.data) ? rpc.data : []
-      } else if (!missingFunction) {
-        throw rpc.error
-      } else {
-        const { data, error } = await supabase
-          .from('hr_records')
-          .delete()
-          .in('id', ids.map((id) => `approvalRequests::${id}`))
-          .eq('collection', 'approvalRequests')
-          .select('id')
-        if (error) throw error
-        removed = (data || []).map((row) => String(row.id || '').replace(/^approvalRequests::/, ''))
-      }
-      if (removed.length < ids.length) {
-        throw new Error('Không xóa hết đề xuất đã chọn. Hãy chạy migration supabase/migrations/20261215120000_admin_delete_finished_approvals.sql trong SQL Editor.')
+      const { data: removed, error } = await supabase.rpc('delete_completed_proposals', { p_ids: ids })
+      if (error) throw error
+      if (!removed?.length) {
+        showToast('Không còn đề xuất đã hoàn thành có thể xóa.')
+        await loadData()
+        return
       }
       const removedIds = new Set(removed.map(String))
       setRequests((current) => current.filter((request) => !removedIds.has(String(request.id))))
@@ -1293,7 +1376,7 @@ function Approvals() {
     if (!subject.trim()) errs.subject = 'Vui lòng chọn về việc'
     if (!content.trim()) errs.content = 'Vui lòng nhập nội dung'
     if (!effectiveApproverSteps.some((s) => s.approverId)) {
-      errs.approvers = isEmployee ? (leaderError || 'Chưa tìm được Leader của Team.') : 'Vui lòng chọn ít nhất 1 người phê duyệt'
+      errs.approvers = usesTeamApproval ? (leaderError || 'Chưa tìm được Leader của Team.') : 'Vui lòng chọn ít nhất 1 người phê duyệt'
     } else if (effectiveApproverSteps.some((s) => !s.approverId)) {
       errs.approvers = 'Vui lòng chọn đầy đủ người phê duyệt hoặc xóa bước còn trống'
     }
@@ -1426,7 +1509,7 @@ function Approvals() {
         createdAt: now
       }
       if (isEmployee) {
-        const { error } = await supabase.rpc('submit_employee_approval', { p_data: payload })
+        const { error } = await supabase.rpc(usesTeamApproval ? 'submit_employee_approval' : 'submit_work_proposal', { p_data: payload })
         if (error) throw error
       } else {
         await fbPush(REQUESTS_PATH, { ...payload, companyId: authUser?.company_id || authUser?.companyId || 'speego-original' })
@@ -1493,10 +1576,10 @@ function Approvals() {
           <div className="loadingState">Đang tải dữ liệu...</div>
         ) : loadError ? (
           <div className="apv-card-block" role="alert">{loadError} <button type="button" onClick={loadData}>Tải lại</button></div>
-        ) : view === 'template-form' ? (
+        ) : view === 'template-form' && canManageTemplates ? (
           <>
             <div className="apv-topbar">
-              <button className="apv-topbar__back" onClick={goBackToList}>
+              <button type="button" className="apv-topbar__back" aria-label="Quay lại" onClick={goBackToList}>
                 <i className="fas fa-arrow-left"></i>
               </button>
               <div className="apv-topbar__title">
@@ -1824,12 +1907,12 @@ function Approvals() {
         ) : view === 'create' ? (
           <>
             <div className="apv-topbar apv-topbar--saas">
-              <button className="apv-topbar__back" onClick={goBackToList}>
+              <button type="button" className="apv-topbar__back" aria-label="Quay lại" onClick={goBackToList}>
                 <i className="fas fa-arrow-left"></i>
               </button>
-              <div className="apv-topbar__title">
-                Tạo đề xuất
-                <small>Điền thông tin → chọn người duyệt → gửi</small>
+              <div>
+                <h1 className="apv-topbar__title">Tạo đề xuất</h1>
+                <p className="apv-screen-description">Điền thông tin → chọn người duyệt → gửi</p>
               </div>
             </div>
 
@@ -2286,7 +2369,7 @@ function Approvals() {
                     </div>
                   </div>
 
-                  {isEmployee && <div className="apv-tl-step">
+                  {usesTeamApproval && <div className="apv-tl-step">
                     <div className="apv-tl-step__rail"><div className="apv-tl-step__dot apv-tl-step__dot--waiting"><i className="fas fa-stamp"></i></div></div>
                     <div className="apv-tl-step__body">
                       <div className="apv-tl-step__title">Người phê duyệt theo Team</div>
@@ -2298,7 +2381,7 @@ function Approvals() {
                       ) : <div className="apv-field-error">Chưa tìm được Leader của Team.</div>}
                     </div>
                   </div>}
-                  {!isEmployee && approverSteps.map((step, idx) => (
+                  {!usesTeamApproval && approverSteps.map((step, idx) => (
                     <div className="apv-tl-step" key={idx}>
                       <div className="apv-tl-step__rail">
                         <div className="apv-tl-step__dot apv-tl-step__dot--waiting">
@@ -2355,7 +2438,7 @@ function Approvals() {
                     </div>
                   ))}
 
-                  {!isEmployee && approverSteps.length < MAX_APPROVAL_STEPS && (
+                  {!usesTeamApproval && approverSteps.length < MAX_APPROVAL_STEPS && (
                     <button type="button" className="apv-tl-add-step" onClick={addStep}>
                       <i className="fas fa-plus"></i> Thêm bước phê duyệt
                     </button>
@@ -2381,7 +2464,7 @@ function Approvals() {
             <div className="apv-actionbar">
               <button
                 className="apv-btn apv-btn--primary"
-                disabled={submitting || readingAttachments || selectedTemplateUsage.limitReached || leaderLoading || (isEmployee && !teamLeader) || (selectedTemplateUsesLeaveDates && leaveType === 'paid' && balanceLoading)}
+                disabled={submitting || readingAttachments || selectedTemplateUsage.limitReached || (usesTeamApproval && (leaderLoading || !teamLeader)) || (selectedTemplateUsesLeaveDates && leaveType === 'paid' && balanceLoading)}
                 onClick={handleSubmitRequest}
               >
                 {submitting ? (
@@ -2398,10 +2481,10 @@ function Approvals() {
         ) : view === 'detail' && selectedRequest ? (
           <>
             <div className="apv-topbar">
-              <button className="apv-topbar__back" onClick={goBackToList}>
+              <button type="button" className="apv-topbar__back" aria-label="Quay lại" onClick={goBackToList}>
                 <i className="fas fa-arrow-left"></i>
               </button>
-              <div className="apv-topbar__title">Xem yêu cầu</div>
+              <h1 className="apv-topbar__title">Xem yêu cầu</h1>
             </div>
 
             <div className="apv-body">
@@ -2640,6 +2723,19 @@ function Approvals() {
                 </div>
               </div>
 
+              <ProposalComments
+                key={selectedRequest.id}
+                request={selectedRequest}
+                canComment={selectedRequest.status === 'pending' && (
+                  isAdmin || isMe(selectedRequest.requesterId, selectedRequest.requesterName) ||
+                  followsRequest(selectedRequest) ||
+                  (selectedRequest.approvalSteps || []).some(step => isMe(step.approverId, step.approverName))
+                )}
+                onSaved={(id, comments) => setRequests(current => current.map(request =>
+                  request.id === id ? { ...request, comments } : request
+                ))}
+              />
+
               {selectedRequest.followers?.length > 0 && (
                 <div className="apv-card-block">
                   <div className="apv-card-block__title">Người theo dõi</div>
@@ -2723,55 +2819,55 @@ function Approvals() {
           </>
         ) : (
           <>
-            <div className="apv-topbar">
-              <div className="apv-topbar__icon">
-                <i className="fas fa-stamp"></i>
-              </div>
-              <div className="apv-topbar__title">
-                {tab === 'templates' ? 'Mẫu yêu cầu' : tab === 'stats' ? 'Thống kê đề xuất' : 'Đề xuất'}
-                <small>
+            <header className="apv-list-header">
+              <div>
+                <h1>Đề xuất</h1>
+                <p>
                   {tab === 'templates'
                     ? 'Chọn mẫu để tạo yêu cầu mới'
                     : tab === 'stats'
                       ? 'Theo mã nhân viên · Tuần / Tháng / Năm'
                       : 'Đề xuất & yêu cầu công việc'}
-                </small>
+                </p>
               </div>
-              <div className="apv-topbar__icon" title={me?.name}>
-                <Avatar name={me?.name} avatar={me?.avatar} size={30} />
-              </div>
-            </div>
+              <button type="button" className="apv-btn apv-btn--primary apv-create-button"
+                onClick={() => openCreate(leaveOnly ? allTemplates.find(template => template.id === 'leave') : undefined)}>
+                <i className="fas fa-plus" aria-hidden="true"></i> Tạo đề xuất
+              </button>
+            </header>
 
             <div className="apv-search">
-              <i className="fas fa-search"></i>
+              <i className="fas fa-search" aria-hidden="true"></i>
               <input
+                aria-label="Tìm kiếm"
+                maxLength={200}
                 placeholder={tab === 'stats' ? 'Tìm theo mã NV, họ tên...' : 'Tìm kiếm'}
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value)
+                  navigateApv({ page: null }, { replace: true })
+                }}
               />
             </div>
 
-            <div className="apv-tabs">
-              <button
-                className={tab === 'inbox' ? 'active' : ''}
-                onClick={() => setTabNav('inbox')}
-              >
-                Gửi đến
-              </button>
-              <button
-                className={tab === 'sent' ? 'active' : ''}
-                onClick={() => setTabNav('sent')}
-              >
-                Gửi đi
-              </button>
-              <button className={tab === 'admin' ? 'active' : ''} onClick={() => setTabNav('admin')}>Quản trị</button>
-              <button className={tab === 'templates' ? 'active' : ''} onClick={() => setTabNav('templates')}>Mẫu yêu cầu</button>
-              <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTabNav('stats')}>Thống kê</button>
+            <div className="apv-tabs" aria-label="Mục đề xuất">
+              {[
+                ['inbox', 'Gửi đến'],
+                ['sent', 'Gửi đi'],
+                ...(canReview ? [['admin', 'Quản trị']] : []),
+                ['templates', 'Mẫu yêu cầu'],
+                ...(canReview ? [['stats', 'Thống kê']] : [])
+              ].map(([key, label]) => (
+                <button key={key} type="button" aria-current={tab === key ? 'page' : undefined}
+                  className={tab === key ? 'active' : ''} onClick={() => setTabNav(key)}>
+                  {label}
+                </button>
+              ))}
             </div>
 
             {tab !== 'templates' && tab !== 'stats' && <div className="apv-request-filter">
               <label>Loại đề xuất
-                <select value={leaveOnly ? 'leave' : ''} onChange={event => navigateApv({ type: event.target.value })}>
+                <select value={leaveOnly ? 'leave' : ''} onChange={event => navigateApv({ type: event.target.value, page: null })}>
                   <option value="">Tất cả đề xuất</option>
                   <option value="leave">Nghỉ phép</option>
                 </select>
@@ -2783,7 +2879,7 @@ function Approvals() {
 
             {tab === 'templates' ? (
               <div className="apv-templates">
-                <div className="apv-tpl-toolbar">
+                {canManageTemplates && <div className="apv-tpl-toolbar">
                   <button
                     type="button"
                     className="apv-btn apv-btn--approve"
@@ -2795,7 +2891,7 @@ function Approvals() {
                   <span className="apv-tpl-toolbar__hint">
                     Tạo mẫu sẵn → khi chọn mẫu, form tự điền Về việc & nội dung
                   </span>
-                </div>
+                </div>}
 
                 {recentTemplates.length > 0 && !normalizeString(search) && (
                   <section className="apv-template-group">
@@ -3141,34 +3237,34 @@ function Approvals() {
             ) : (
               <>
             <div className="apv-chips">
-              {canShowAllRequests && <button type="button" className={`apv-chip ${subFilter === 'all' ? 'active' : ''}`} onClick={() => setSubFilterNav('all')}>
-                Tất cả ({baseList.length})
-              </button>}
               <button className={`apv-chip apv-chip--todo ${subFilter === 'todo' ? 'active' : ''}`} onClick={() => setSubFilterNav('todo')}>
-                <i className="fas fa-inbox"></i> {tab === 'admin' || seesWholeInbox ? 'Đang xử lý' : 'Cần làm'} ({todoList.length})
+                <i className="fas fa-inbox"></i> {tab === 'inbox' ? 'Cần làm' : 'Đang xử lý'} ({todoList.length})
               </button>
+              {tab === 'inbox' && <button type="button" className={`apv-chip ${subFilter === 'watch' ? 'active' : ''}`} onClick={() => setSubFilterNav('watch')}>
+                <i className="fas fa-eye" aria-hidden="true"></i> Theo dõi ({watchList.length})
+              </button>}
               <button className={`apv-chip apv-chip--done ${subFilter === 'done' ? 'active' : ''}`} onClick={() => setSubFilterNav('done')}>
-                <i className="fas fa-check-circle"></i> {tab === 'admin' || seesWholeInbox ? 'Đã xong' : 'Hoàn thành'} ({doneList.length})
+                <i className="fas fa-check-circle"></i> {tab === 'admin' ? 'Đã xong' : 'Hoàn thành'} ({doneList.length})
               </button>
             </div>
 
-            {subFilter === 'done' && activeList.length > 0 && ['admin', 'hr'].includes(String(me?.role || '').toLowerCase()) && (
+            {canDeleteDone && pageRows.length > 0 && (
               <div className="apv-done-toolbar">
                 <label>
                   <input
                     type="checkbox"
-                    checked={activeList.every((request) => selectedDoneIds.has(request.id))}
-                    onChange={(event) => toggleAllDone(event.target.checked, activeList.map((request) => request.id))}
+                    checked={pageRows.every((request) => selectedDoneIds.has(request.id))}
+                    onChange={(event) => toggleAllDone(event.target.checked, pageRows.map((request) => request.id))}
                   />
                   Chọn tất cả
                 </label>
                 <button
                   type="button"
                   className="apv-btn apv-btn--reject apv-btn--sm"
-                  disabled={deletingDone || !activeList.some((request) => selectedDoneIds.has(request.id))}
-                  onClick={() => deleteSelectedDone(activeList.filter((request) => selectedDoneIds.has(request.id)).map((request) => request.id))}
+                  disabled={deletingDone || !pageRows.some((request) => selectedDoneIds.has(request.id))}
+                  onClick={() => deleteSelectedDone(pageRows.filter((request) => selectedDoneIds.has(request.id)).map((request) => request.id))}
                 >
-                  {deletingDone ? 'Đang xóa...' : `Xóa đã chọn (${activeList.filter((request) => selectedDoneIds.has(request.id)).length})`}
+                  {deletingDone ? 'Đang xóa...' : `Xóa đã chọn (${pageRows.filter((request) => selectedDoneIds.has(request.id)).length})`}
                 </button>
               </div>
             )}
@@ -3186,11 +3282,11 @@ function Approvals() {
                 </div>
               ) : activeList.length === 0 ? (
                 <div className="apv-empty">
-                  <i className="fas fa-inbox"></i>
-                  Không có yêu cầu nào
+                  <span className="apv-empty-icon"><i className="fas fa-inbox" aria-hidden="true"></i></span>
+                  <h2>Không có yêu cầu nào</h2>
                 </div>
               ) : (
-                activeList.map((r) => {
+                pageRows.map((r) => {
                   const badge = statusBadge(r.status)
                   const attachmentCount = (r.attachments || []).length
                   const leaveDates = listRequestLeaveDates(r)
@@ -3204,7 +3300,7 @@ function Approvals() {
                       onClick={() => openDetail(r.id)}
                     >
                       <div className="apv-card__top">
-                        {subFilter === 'done' && (
+                        {canDeleteDone && (
                           <input
                             type="checkbox"
                             className="apv-card__check"
@@ -3216,11 +3312,16 @@ function Approvals() {
                         )}
                         <div className="apv-card__identity">
                           <span className="apv-card__type">{r.templateType || 'ĐỀ XUẤT'}</span>
-                          <span className="apv-card__code">#{r.code}</span>
+                          <span className="apv-card__code"> · #{r.code}</span>
                         </div>
                         <span className={`apv-badge ${badge.cls}`}>{badge.label}</span>
                       </div>
-                      <h3 className="apv-card__subject">{r.subject || 'Chưa có tiêu đề'}</h3>
+                      <h3 className="apv-card__subject">
+                        <button type="button" onClick={(event) => {
+                          event.stopPropagation()
+                          openDetail(r.id)
+                        }}>{r.subject || 'Chưa có tiêu đề'}</button>
+                      </h3>
                       {r.content && <p className="apv-card__preview">{r.content}</p>}
                       <div className="apv-card__meta">
                         {attachmentCount > 0 && (
@@ -3278,16 +3379,21 @@ function Approvals() {
               )}
             </div>
 
+            {pages > 1 && (
+              <nav className="apv-pagination" aria-label="Phân trang đề xuất">
+                <button type="button" className="apv-chip" disabled={page === 1}
+                  onClick={() => navigateApv({ page: page - 1 })}>Trước</button>
+                <span>Trang {page}/{pages} · {activeList.length} đề xuất</span>
+                <button type="button" className="apv-chip" disabled={page === pages}
+                  onClick={() => navigateApv({ page: page + 1 })}>Sau</button>
+              </nav>
+            )}
+
             {leaveOnly && <details className="apv-leave-history" onToggle={event => setShowLegacyLeaveDays(event.currentTarget.open)}>
               <summary>Ngày nghỉ thêm trực tiếp / đề xuất không còn trong danh sách</summary>
               {showLegacyLeaveDays && <LeaveDays requests={requests} />}
             </details>}
 
-            {tab === 'sent' && (
-              <button className="apv-fab" onClick={() => openCreate(leaveOnly ? allTemplates.find(template => template.id === 'leave') : undefined)} title={leaveOnly ? 'Tạo đơn xin nghỉ phép' : 'Tạo yêu cầu'}>
-                <i className="fas fa-plus"></i>
-              </button>
-            )}
               </>
             )}
           </>
