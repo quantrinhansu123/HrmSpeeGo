@@ -224,6 +224,13 @@ function emptyStep() {
   return { approverId: '', approverName: '', approverAvatar: '' }
 }
 
+function requestTypeKey(request) {
+  if (isLeaveRequest(request)) return 'leave'
+  if (isLateEarlyRequest(request)) return 'late-early'
+  return request.templateBaseId || request.templateId ||
+    (request.templateType ? `legacy:${normalizeString(request.templateType)}` : 'proposal')
+}
+
 const verdictLabels = {
   'du-dieu-kien': 'Đủ điều kiện',
   'khong-du-dieu-kien': 'Không đủ điều kiện'
@@ -320,7 +327,8 @@ function Approvals() {
     (canReview && ['admin', 'stats'].includes(requestedTab)) ? requestedTab : 'inbox'
   const subFilter = searchParams.get('filter') || 'todo'
   const canDeleteDone = subFilter === 'done' && (tab === 'sent' || (tab === 'admin' && role === 'admin'))
-  const leaveOnly = searchParams.get('type') === 'leave'
+  const requestType = searchParams.get('type') || ''
+  const leaveOnly = requestType === 'leave'
   const selectedId = searchParams.get('id') || null
   const templateParam = searchParams.get('template') || ''
   const editTemplateId = searchParams.get('tplId') || null
@@ -1031,8 +1039,23 @@ function Approvals() {
   )
 
   const seesWholeInbox = tab === 'inbox' && (isAdmin || isTeamLeader)
+  const typeLabels = new Map(allTemplates.map(template => [template.id, template.title]))
+  const requestTypes = new Map([['leave', 'Nghỉ phép']])
+  for (const request of canReview ? requests : [...inboxRequests, ...sentRequests]) {
+    const key = requestTypeKey(request)
+    if (!requestTypes.has(key)) {
+      requestTypes.set(key, typeLabels.get(key) || request.templateType || 'Đề xuất chung')
+    }
+  }
+  if (requestType && !requestTypes.has(requestType)) {
+    requestTypes.set(requestType, typeLabels.get(requestType) || 'Loại đã chọn')
+  }
+  const requestTypeTabs = [['', 'Tất cả đề xuất'], ...[...requestTypes].sort(
+    ([leftKey, left], [rightKey, right]) => Number(rightKey === 'leave') - Number(leftKey === 'leave') ||
+      left.localeCompare(right, 'vi')
+  )]
   const baseList = (tab === 'inbox' ? inboxRequests : tab === 'sent' ? sentRequests : requests)
-    .filter(request => !leaveOnly || isLeaveRequest(request))
+    .filter(request => !requestType || requestTypeKey(request) === requestType)
   const todoList = baseList.filter(r => r.status === 'pending' && (tab !== 'inbox' || isMyTurn(r)))
   const watchList = tab === 'inbox' ? baseList.filter(r => r.status === 'pending' && !isMyTurn(r)) : []
   const doneList = baseList.filter(r => tab === 'inbox'
@@ -2831,7 +2854,7 @@ function Approvals() {
                 </p>
               </div>
               <button type="button" className="apv-btn apv-btn--primary apv-create-button"
-                onClick={() => openCreate(leaveOnly ? allTemplates.find(template => template.id === 'leave') : undefined)}>
+                onClick={() => openCreate(allTemplates.find(template => template.id === requestType))}>
                 <i className="fas fa-plus" aria-hidden="true"></i> Tạo đề xuất
               </button>
             </header>
@@ -2866,12 +2889,18 @@ function Approvals() {
             </div>
 
             {tab !== 'templates' && tab !== 'stats' && <div className="apv-request-filter">
-              <label>Loại đề xuất
-                <select value={leaveOnly ? 'leave' : ''} onChange={event => navigateApv({ type: event.target.value, page: null })}>
-                  <option value="">Tất cả đề xuất</option>
-                  <option value="leave">Nghỉ phép</option>
-                </select>
-              </label>
+              <nav className="apv-type-tabs" aria-label="Loại đề xuất">
+                {requestTypeTabs.map(([key, label]) => (
+                  <button key={key} type="button" className={`apv-chip ${requestType === key ? 'active' : ''}`}
+                    aria-current={requestType === key ? 'true' : undefined}
+                    onClick={() => {
+                      setSelectedDoneIds(new Set())
+                      navigateApv({ type: key, page: null })
+                    }}>
+                    {label}
+                  </button>
+                ))}
+              </nav>
               {leaveOnly && <button type="button" className="apv-btn apv-btn--approve apv-btn--sm" onClick={() => openCreate(allTemplates.find(template => template.id === 'leave'))}>
                 <i className="fas fa-plus" aria-hidden="true"></i> Tạo đơn xin nghỉ phép
               </button>}
@@ -3269,7 +3298,7 @@ function Approvals() {
               </div>
             )}
 
-            <div className="apv-list">
+            <div className="apv-results">
               {!me && tab !== 'admin' ? (
                 <div className="apv-empty">
                   <i className="fas fa-user"></i>
@@ -3286,96 +3315,111 @@ function Approvals() {
                   <h2>Không có yêu cầu nào</h2>
                 </div>
               ) : (
-                pageRows.map((r) => {
-                  const badge = statusBadge(r.status)
-                  const attachmentCount = (r.attachments || []).length
-                  const leaveDates = listRequestLeaveDates(r)
-                  const decidedSteps = (r.approvalSteps || []).filter((step) => step.decidedAt)
-                  const lastDecision = decidedSteps[decidedSteps.length - 1]
-                  const waitingName = (r.approvalSteps || [])[r.currentStepIndex || 0]?.approverName
-                  return (
-                    <article
-                      key={r.id}
-                      className="apv-card"
-                      onClick={() => openDetail(r.id)}
-                    >
-                      <div className="apv-card__top">
-                        {canDeleteDone && (
-                          <input
-                            type="checkbox"
-                            className="apv-card__check"
-                            checked={selectedDoneIds.has(r.id)}
-                            aria-label={`Chọn đề xuất ${r.code || r.subject || ''}`}
-                            onClick={(event) => event.stopPropagation()}
-                            onChange={() => toggleDoneSelection(r.id)}
-                          />
-                        )}
-                        <div className="apv-card__identity">
-                          <span className="apv-card__type">{r.templateType || 'ĐỀ XUẤT'}</span>
-                          <span className="apv-card__code"> · #{r.code}</span>
-                        </div>
-                        <span className={`apv-badge ${badge.cls}`}>{badge.label}</span>
-                      </div>
-                      <h3 className="apv-card__subject">
-                        <button type="button" onClick={(event) => {
-                          event.stopPropagation()
-                          openDetail(r.id)
-                        }}>{r.subject || 'Chưa có tiêu đề'}</button>
-                      </h3>
-                      {r.content && <p className="apv-card__preview">{r.content}</p>}
-                      <div className="apv-card__meta">
-                        {attachmentCount > 0 && (
-                          <span className="apv-card__chip"><i className="fas fa-paperclip"></i> {attachmentCount} tệp</span>
-                        )}
-                        {leaveDates.length > 0 && (
-                          <span className="apv-card__chip">
-                            <i className="fas fa-calendar-day"></i>
-                            {formatDateShort(r.leaveStartDate)}
-                            {r.leaveEndDate !== r.leaveStartDate ? ` – ${formatDateShort(r.leaveEndDate)}` : ''}
-                            {' · '}
-                            {r.leaveDuration === 'half' ? '0,5 công' : '1 công'}
-                          </span>
-                        )}
-                        {r.leaveResponseDueDate && r.status === 'pending' && <span className="apv-card__chip">
-                          Phản hồi trước {formatDateShort(r.leaveResponseDueDate)}
-                          {r.leaveResponseDueDate < new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()) ? ' · Quá hạn' : ''}
-                        </span>}
-                        {r.quotaLimit > 0 && (
-                          <span className="apv-card__chip">
-                            Còn {r.quotaRemainingAfter ?? '—'}/{r.quotaLimit} lần/{APPROVAL_PERIOD_LABELS[r.quotaPeriod] || 'kỳ'}
-                          </span>
-                        )}
-                        {(tab === 'admin' || seesWholeInbox) && r.status === 'pending' && (
-                          <span className="apv-card__chip">Chờ {waitingName || 'người duyệt'}</span>
-                        )}
-                      </div>
-                      {lastDecision && (
-                        <p className={`apv-card__decision ${lastDecision.decision === 'rejected' ? 'is-rejected' : 'is-approved'}`}>
-                          {lastDecision.decision === 'rejected' ? 'Từ chối' : 'Đã duyệt'} bởi {lastDecision.decidedByName || lastDecision.approverName}
-                          {' · '}
-                          {formatDateTime(lastDecision.decidedAt)}
-                        </p>
-                      )}
-                      <div className="apv-card__footer">
-                        <Avatar name={r.requesterName} avatar={r.requesterAvatar} />
-                        <span className="apv-card__footer-name">{r.requesterName}</span>
-                        <span className="apv-card__footer-date">{formatDateShort(r.createdAt)}</span>
-                      </div>
-                      {(tab === 'inbox' || tab === 'admin') && canDecideRequest(r) && (
-                        <div className="apv-card__actions" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="apv-btn apv-btn--approve apv-btn--sm"
-                            disabled={deciding}
-                            onClick={() => handleDecision('approved', '', r)}
-                          >
-                            <i className="fas fa-check"></i> Duyệt
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  )
-                })
+                <div className="apv-table-scroll" role="region" aria-label="Danh sách đề xuất" tabIndex={0}>
+                  <table className="apv-request-table" aria-label="Danh sách đề xuất">
+                    <thead>
+                      <tr>
+                        {canDeleteDone && <th scope="col">Chọn</th>}
+                        <th scope="col">Mã / Loại đề xuất</th>
+                        <th scope="col">Đề xuất</th>
+                        <th scope="col">Người gửi</th>
+                        <th scope="col">Ngày gửi</th>
+                        <th scope="col">Trạng thái</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pageRows.map((r) => {
+                        const badge = statusBadge(r.status)
+                        const attachmentCount = (r.attachments || []).length
+                        const leaveDates = listRequestLeaveDates(r)
+                        const decidedSteps = (r.approvalSteps || []).filter((step) => step.decidedAt)
+                        const lastDecision = decidedSteps[decidedSteps.length - 1]
+                        const waitingName = (r.approvalSteps || [])[r.currentStepIndex || 0]?.approverName
+                        return (
+                          <tr key={r.id} className="apv-request-row" onClick={() => openDetail(r.id)}>
+                            {canDeleteDone && (
+                              <td className="apv-request-table__select">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedDoneIds.has(r.id)}
+                                  aria-label={`Chọn đề xuất ${r.code || r.subject || ''}`}
+                                  onClick={(event) => event.stopPropagation()}
+                                  onChange={() => toggleDoneSelection(r.id)}
+                                />
+                              </td>
+                            )}
+                            <td>
+                              {r.code && <strong className="apv-request-table__code">#{r.code}</strong>}
+                              <span>{r.templateType || 'ĐỀ XUẤT'}</span>
+                            </td>
+                            <td className="apv-request-table__content">
+                              <button type="button" className="apv-request-table__subject" onClick={(event) => {
+                                event.stopPropagation()
+                                openDetail(r.id)
+                              }}>{r.subject || 'Chưa có tiêu đề'}</button>
+                              {r.content && <p className="apv-card__preview">{r.content}</p>}
+                              <div className="apv-card__meta">
+                                {attachmentCount > 0 && (
+                                  <span className="apv-card__chip"><i className="fas fa-paperclip"></i> {attachmentCount} tệp</span>
+                                )}
+                                {leaveDates.length > 0 && (
+                                  <span className="apv-card__chip">
+                                    <i className="fas fa-calendar-day"></i>
+                                    {formatDateShort(r.leaveStartDate)}
+                                    {r.leaveEndDate !== r.leaveStartDate ? ` – ${formatDateShort(r.leaveEndDate)}` : ''}
+                                    {' · '}
+                                    {r.leaveDuration === 'half' ? '0,5 công' : '1 công'}
+                                  </span>
+                                )}
+                                {r.leaveResponseDueDate && r.status === 'pending' && <span className="apv-card__chip">
+                                  Phản hồi trước {formatDateShort(r.leaveResponseDueDate)}
+                                  {r.leaveResponseDueDate < new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()) ? ' · Quá hạn' : ''}
+                                </span>}
+                                {r.quotaLimit > 0 && (
+                                  <span className="apv-card__chip">
+                                    Còn {r.quotaRemainingAfter ?? '—'}/{r.quotaLimit} lần/{APPROVAL_PERIOD_LABELS[r.quotaPeriod] || 'kỳ'}
+                                  </span>
+                                )}
+                                {(tab === 'admin' || seesWholeInbox) && r.status === 'pending' && (
+                                  <span className="apv-card__chip">Chờ {waitingName || 'người duyệt'}</span>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="apv-request-table__sender">
+                                <Avatar name={r.requesterName} avatar={r.requesterAvatar} />
+                                <span>{r.requesterName || '—'}</span>
+                              </div>
+                            </td>
+                            <td className="apv-request-table__date">{formatDateShort(r.createdAt)}</td>
+                            <td>
+                              <span className={`apv-badge ${badge.cls}`}>{badge.label}</span>
+                              {lastDecision && (
+                                <p className={`apv-card__decision ${lastDecision.decision === 'rejected' ? 'is-rejected' : 'is-approved'}`}>
+                                  {lastDecision.decision === 'rejected' ? 'Từ chối' : 'Đã duyệt'} bởi {lastDecision.decidedByName || lastDecision.approverName}
+                                  {' · '}
+                                  {formatDateTime(lastDecision.decidedAt)}
+                                </p>
+                              )}
+                              {(tab === 'inbox' || tab === 'admin') && canDecideRequest(r) && (
+                                <div className="apv-card__actions" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    className="apv-btn apv-btn--approve apv-btn--sm"
+                                    disabled={deciding}
+                                    onClick={() => handleDecision('approved', '', r)}
+                                  >
+                                    <i className="fas fa-check"></i> Duyệt
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
 

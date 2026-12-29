@@ -1973,8 +1973,12 @@
   gap: 12px;
   padding: 14px 16px 0;
 }
-.apv-request-filter label { display: grid; gap: 6px; color: #475569; font-size: 13px; }
-.apv-request-filter select { min-height: 42px; max-width: 100%; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #334155; font: inherit; }
+.apv-type-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
 .apv-leave-history { margin: 0 16px 24px; min-width: 0; }
 .apv-leave-history > summary { padding: 14px 0; color: var(--primary-dark); cursor: pointer; font-weight: 600; }
 .apv .leave-days-page--embedded { min-width: 0; margin-bottom: 14px; }
@@ -2592,6 +2596,50 @@
 }
 
 .apv .apv-list > .apv-empty { grid-column: 1 / -1; }
+.apv-results { min-width: 0; margin-bottom: 16px; }
+.apv-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--apv-line);
+  border-radius: 12px;
+  background: #fff;
+}
+.apv-request-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.apv-request-table :is(th, td) { padding: 12px 14px; vertical-align: top; }
+.apv-request-table th {
+  background: var(--apv-accent);
+  color: var(--apv-navy);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.apv-request-table td { border-top: 1px solid var(--apv-line); }
+.apv-request-row { cursor: pointer; }
+.apv-request-row:is(:hover, :focus-within) { background: #f6f8fc; }
+.apv-request-table__select { width: 1%; text-align: center; }
+.apv-request-table__code { display: block; color: var(--apv-navy); white-space: nowrap; }
+.apv-request-table__content { width: 42%; overflow-wrap: anywhere; }
+.apv-request-table__subject {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--apv-navy);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.apv-request-table__subject:hover { text-decoration: underline; }
+.apv-request-table__sender { display: flex; align-items: center; gap: 8px; }
+.apv-request-table__date { white-space: nowrap; }
+.apv-request-table .apv-card__meta,
+.apv-request-table .apv-card__decision { margin-top: 6px; }
+.apv-request-table .apv-card__actions { justify-content: flex-start; padding-top: 8px; }
+.apv-request-table .apv-badge { display: inline-block; }
 .apv .apv-card {
   display: flex;
   flex-direction: column;
