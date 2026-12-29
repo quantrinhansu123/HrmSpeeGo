@@ -428,7 +428,7 @@ function MyAttendance() {
               </tbody>
             </table>
           </div>
-          <div className="my-attendance__leave-month" id="attendance-leave-summary">
+          {isAdminOverview && <div className="my-attendance__leave-month" id="attendance-leave-summary">
             <h4>{leaveDateFilter ? `Nhân sự nghỉ ngày ${new Date(`${leaveDateFilter}T00:00:00`).toLocaleDateString('vi-VN')}` : `Nhân sự nghỉ trong tháng ${month}`}</h4>
             {leaveDateFilter && <button type="button" className="my-attendance__month-link" onClick={() => setSelectedLeaveDate('')}>Xem cả tháng</button>}
             <button type="button" className="my-attendance__month-link" disabled={leaveSummaryStatus === 'loading'} onClick={() => setLeaveSummaryReload(value => value + 1)}>Tải lại đơn nghỉ</button>
@@ -439,7 +439,7 @@ function MyAttendance() {
                 <td><span className={`my-attendance__leave-status is-${row.status}`}>{row.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}</span></td><td>{row.reason || '—'}</td>
               </tr>) : <tr><td colSpan="5" className="my-attendance__empty">Không có đơn nghỉ trong tháng này.</td></tr>}</tbody>
             </table></div>
-          </div>
+          </div>}
         </section>
         <section className="card my-attendance__table-card"><h3>Chi tiết chấm công</h3><div className="my-attendance__table-wrap"><table><thead><tr><th>Ngày</th><th>Thứ</th><th>Ca</th><th>Lượt vào/ra</th><th>Công</th><th>Giờ</th><th>Đi muộn</th><th>Về sớm</th><th>Ký hiệu</th><th>Điều chỉnh</th></tr></thead><tbody>
           {monthLogs.length ? monthLogs.map(log => {
