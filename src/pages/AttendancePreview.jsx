@@ -11,6 +11,8 @@ import PayrollTable from '../components/PayrollTable'
 import ResetAttendanceModal from '../components/ResetAttendanceModal'
 import { getPenaltiesByMonth } from '../services/attendancePenaltiesDb'
 import { loadEmployeeLeaveSettings } from '../services/employeeLeave'
+import { loadLeaveDays } from '../services/leaveDays'
+import { leaveRequestId, listCalendarLeaveDates } from '../utils/approvalLeave'
 import { supabase } from '../services/supabase'
 import { dayOfWeekFromDate, formatTimeHM } from '../components/AttendanceModal'
 import {
@@ -259,6 +261,7 @@ function AttendancePreview() {
   const [confirmations, setConfirmations] = useState({})
   const [confirmSaving, setConfirmSaving] = useState(false)
   const [detailRow, setDetailRow] = useState(null)
+  const [detailLeaves, setDetailLeaves] = useState(null)
   const [isExcelDetailOpen, setIsExcelDetailOpen] = useState(false)
   const [excelLogs, setExcelLogs] = useState([])
   const [excelLogsLoading, setExcelLogsLoading] = useState(false)
@@ -1221,6 +1224,44 @@ function AttendancePreview() {
       .map(week => `${week.label} (${week.rangeLabel})`),
     [activeWeek, monthWeeks]
   )
+  const detailEmployeeId = detailRow?.employeeId
+  const detailEmployeeCode = detailRow?.employeeCode
+  const detailLeaveKey = JSON.stringify([companyId, month, detailEmployeeId, detailEmployeeCode])
+  useEffect(() => {
+    if (!detailEmployeeId || !month) return
+    let active = true
+    const [year, monthNumber] = month.split('-').map(Number)
+    const lastDay = new Date(year, monthNumber, 0).getDate()
+    Promise.all([
+      fbGet('hr/approvalRequests'),
+      loadLeaveDays({
+        companyId, employeeId: detailEmployeeId, fromDate: `${month}-01`,
+        toDate: `${month}-${lastDay}`, approvedRequestsOnly: true
+      }).catch(error => {
+        console.error('Không tải được ngày nghỉ liên kết:', error)
+        return []
+      })
+    ]).then(([requests, linked]) => {
+      if (!active) return
+      const datesByRequest = new Map()
+      for (const [id, request] of Object.entries(requests || {})) {
+        if ((request.companyId || 'speego-original') !== companyId) continue
+        const matchesEmployee = String(request.requesterId || '') === String(detailEmployeeId) ||
+          (detailEmployeeCode && String(request.requesterCode || '') === String(detailEmployeeCode))
+        if (matchesEmployee) datesByRequest.set(id, new Set(listCalendarLeaveDates(request)))
+      }
+      for (const leave of linked) {
+        const id = leaveRequestId(leave.approval_request_id)
+        const dates = datesByRequest.get(id) || new Set()
+        dates.delete(leave.original_leave_date || leave.leave_date)
+        dates.add(leave.leave_date)
+        datesByRequest.set(id, dates)
+      }
+      setDetailLeaves({ key: detailLeaveKey, dates: new Set([...datesByRequest.values()].flatMap(dates => [...dates])) })
+    }).catch(error => console.error('Không tải được đề xuất nghỉ phép:', error))
+    return () => { active = false }
+  }, [companyId, month, detailEmployeeId, detailEmployeeCode, detailLeaveKey])
+
   const detailDays = useMemo(() => {
     if (!detailRow || !month) return []
     const [year, monthNumber] = String(month).split('-').map(Number)
@@ -1242,6 +1283,7 @@ function AttendancePreview() {
       const day = index + 1
       const date = `${month}-${String(day).padStart(2, '0')}`
       const dayData = detailRow.days?.get?.(date) || null
+      const approvedLeave = detailLeaves?.key === detailLeaveKey && detailLeaves.dates.has(date)
       const log = dayData?.logs?.[0] || {}
       const checkIn = formatAttendanceTime(
         dayData?.checkIn || log.checkIn || log.vao || ''
@@ -1268,12 +1310,13 @@ function AttendancePreview() {
         checkOut,
         standardCheckIn,
         standardCheckOut,
+        approvedLeave,
         notes: dayNotes(dayData),
         manualNote: attendanceNotes[String(detailRow.employeeId)]?.[String(day)] || '',
-        hasData: Boolean(dayData)
+        hasData: Boolean(dayData || approvedLeave)
       }
     })
-  }, [attendanceSettings, attendanceNotes, detailRow, manualWorkdays, month])
+  }, [attendanceSettings, attendanceNotes, detailRow, manualWorkdays, month, detailLeaves, detailLeaveKey])
   const detailStandardLabel = useMemo(() => {
     if (!detailDays.length) return ''
     const sample = detailDays.find(item => item.standardCheckIn && item.standardCheckOut) || detailDays[0]
@@ -1696,6 +1739,7 @@ function AttendancePreview() {
                     <td data-label="Giờ">{item.hours || '—'}</td>
                     <td data-label="Tăng ca">{item.overtimeHours || '—'}</td>
                     <td data-label="Ghi chú" className="note">
+                      {item.approvedLeave && <div className="attendance-auto-note">Nghỉ phép đã duyệt</div>}
                       {item.notes && <div className="attendance-auto-note">{item.notes}</div>}
                       {canEditWorkdays ? (
                         <textarea

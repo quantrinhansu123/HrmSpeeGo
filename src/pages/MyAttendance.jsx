@@ -218,7 +218,6 @@ function MyAttendance() {
     .map(log => timingForLog(log, user, attendanceSettings))
     .sort((a, b) => dateValue(a).localeCompare(dateValue(b))), [attendanceSettings, logs, month, user])
   const summary = useMemo(() => buildAttendanceSummary({ attendanceLogs: logs, employees: [user], month, attendanceSettings, approvalRequests }).find(row => String(row.employeeId) === employeeId), [attendanceSettings, approvalRequests, employeeId, logs, month, user])
-  const calendarDays = useMemo(() => monthCalendarDays({ month, logs: monthLogs, leaves, shifts, holidays: attendanceSettings.holidays, today: todayLocalDate() }), [month, monthLogs, leaves, shifts, attendanceSettings.holidays])
   const monthlyLeaveRows = useMemo(() => {
     const rows = approvalRequests.flatMap(request => {
       if ((request.companyId || 'speego-original') !== companyId) return []
@@ -255,6 +254,20 @@ function MyAttendance() {
     for (const row of effectiveDays) byRequestDay.set(row.id, row)
     return [...byRequestDay.values()].sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'vi'))
   }, [approvalRequests, companyId, linkedLeaveDays, month])
+  const calendarDays = useMemo(() => {
+    const approvedByDate = new Map(monthlyLeaveRows
+      .filter(row => row.employeeKey === employeeId || (user.employeeId && row.employeeKey === String(user.employeeId)))
+      .map(row => [row.date, { leave_date: row.date, status: 'approved' }]))
+    for (const leave of leaves) {
+      if (leave.status === 'approved' || !approvedByDate.has(leave.leave_date)) {
+        approvedByDate.set(leave.leave_date, leave)
+      }
+    }
+    return monthCalendarDays({
+      month, logs: monthLogs, leaves: [...approvedByDate.values()], shifts,
+      holidays: attendanceSettings.holidays, today: todayLocalDate()
+    })
+  }, [month, monthLogs, leaves, shifts, attendanceSettings.holidays, monthlyLeaveRows, employeeId, user.employeeId])
   const leaveCountByDate = useMemo(() => {
     const grouped = new Map()
     monthlyLeaveRows.forEach(row => {
