@@ -12,8 +12,7 @@ import { uploadToCloudinary } from '../utils/cloudinary'
 import { getCompanyIdForUser } from '../utils/companyContext'
 import { todayLocalDate } from '../utils/leaveDays'
 import { monthCalendarDays } from '../utils/personalCalendar'
-import { listRequestLeaveDates as listApprovedDates } from '../utils/approvalPolicy'
-import { isLeaveRequest, leaveRequestId } from '../utils/approvalLeave'
+import { leaveRequestId, listCalendarLeaveDates } from '../utils/approvalLeave'
 import {
   applyCalculatedAttendanceTiming,
   formatAttendanceTime,
@@ -222,8 +221,8 @@ function MyAttendance() {
   const calendarDays = useMemo(() => monthCalendarDays({ month, logs: monthLogs, leaves, shifts, holidays: attendanceSettings.holidays, today: todayLocalDate() }), [month, monthLogs, leaves, shifts, attendanceSettings.holidays])
   const monthlyLeaveRows = useMemo(() => {
     const rows = approvalRequests.flatMap(request => {
-      if (request.status !== 'approved' || !isLeaveRequest(request)) return []
-      return listApprovedDates(request).filter(date => date.startsWith(month)).map(date => ({
+      if ((request.companyId || 'speego-original') !== companyId) return []
+      return listCalendarLeaveDates(request).filter(date => date.startsWith(month)).map(date => ({
         id: `${request.id || request.requesterId}-${date}`,
         employeeKey: String(request.requesterId || request.requesterCode || request.employeeCode || request.requesterName || request.employeeName || request.id),
         date,
@@ -255,7 +254,7 @@ function MyAttendance() {
     }
     for (const row of effectiveDays) byRequestDay.set(row.id, row)
     return [...byRequestDay.values()].sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'vi'))
-  }, [approvalRequests, linkedLeaveDays, month])
+  }, [approvalRequests, companyId, linkedLeaveDays, month])
   const leaveCountByDate = useMemo(() => {
     const grouped = new Map()
     monthlyLeaveRows.forEach(row => {

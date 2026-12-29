@@ -4,7 +4,20 @@ import test from 'node:test'
 
 const source = (await readFile(new URL('./approvalLeave.js', import.meta.url), 'utf8'))
   .replace("'./helpers'", JSON.stringify(new URL('./helpers.js', import.meta.url).href))
-const { isLeaveRequest, leaveDaysOutsideRequests } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+  .replace("'./approvalPolicy.js'", JSON.stringify(new URL('./approvalPolicy.js', import.meta.url).href))
+  .replace("'./leaveDays.js'", JSON.stringify(new URL('./leaveDays.js', import.meta.url).href))
+const { isLeaveRequest, leaveDaysOutsideRequests, listCalendarLeaveDates } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+
+test('lịch đọc ngày có nhãn của đơn OMS đã duyệt và ưu tiên ngày có cấu trúc', () => {
+  const imported = {
+    code: 'DX-00057', status: 'approved', templateId: 'leave',
+    content: 'Có nhắc tới 2026-12-25 trong lý do. Đến ngày: 2026-12-27 Thời lượng: half Từ ngày: 2026-12-26'
+  }
+  assert.deepEqual(listCalendarLeaveDates(imported), ['2026-12-26', '2026-12-27'])
+  assert.deepEqual(listCalendarLeaveDates({ ...imported, leaveStartDate: '2027-01-01' }), ['2027-01-01'])
+  assert.deepEqual(listCalendarLeaveDates({ ...imported, status: 'pending' }), [])
+  assert.deepEqual(listCalendarLeaveDates({ ...imported, content: 'Từ ngày: 2026-12-26 Đến ngày: 2026-12-32' }), [])
+})
 
 test('lọc nghỉ phép bao gồm phép năm, không lương, việc riêng và mẫu nghỉ cũ', () => {
   for (const request of [

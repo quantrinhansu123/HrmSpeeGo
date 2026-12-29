@@ -1,4 +1,4 @@
-import { normalizeString } from './helpers'
+import { normalizeString } from './helpers.js'
 
 export const APPROVAL_PERIOD_LABELS = {
   week: 'tuần',
