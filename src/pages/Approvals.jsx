@@ -407,13 +407,7 @@ function Approvals() {
       || allTemplates.find((t) => t.id === 'proposal')
       || allTemplates[0]
   }, [templateParam, allTemplates])
-  const usesTeamApproval = isEmployee && (
-    !authUser?.authUserId || isLeaveRequest({
-      templateId: selectedTemplate?.id,
-      templateBaseId: selectedTemplate?.baseId,
-      attendanceSync: getTemplatePolicy(selectedTemplate).attendanceSync
-    })
-  )
+
 
   // Create-form state
   const [subject, setSubject] = useState('')
@@ -518,7 +512,7 @@ function Approvals() {
       // reads/writes) — only the columns the picker/avatars need are selected so this
       // stays fast even as the table grows (avoids the heavy documents/images blobs
       // that a `select('*')` would drag along).
-      const userColumns = ['id', 'name', 'department', 'team', 'position', 'branch', 'avatar_url', 'employee_id', 'username', 'email', 'role', 'is_team_leader']
+      const userColumns = ['id', 'name', 'department', 'team', 'position', 'branch', 'avatar_url', 'employee_id', 'username', 'email', 'role', 'company_id', 'is_team_leader']
       const loadUsers = async () => {
         let columns = [...userColumns]
         for (let attempt = 0; attempt < userColumns.length; attempt += 1) {
@@ -549,7 +543,8 @@ function Approvals() {
         employeeId: u.employee_id || u.username || '',
         username: u.username || '',
         email: u.email || '',
-        role: u.role || 'user'
+        role: u.role || 'user',
+        companyId: u.company_id || 'speego-original'
       }))
       setEmployees(empList)
 
@@ -631,6 +626,21 @@ function Approvals() {
     me?.is_leader ||
     /leader/i.test(String(me?.position || '')) ||
     /trưởng/i.test(String(me?.position || ''))
+  )
+
+  const choosesHrApprover = isTeamLeader && isLateEarlyRequest({
+    templateId: selectedTemplate?.id, templateBaseId: selectedTemplate?.baseId
+  })
+  const hrApprovers = employees.filter(employee =>
+    employee.role === 'hr' && String(employee.id) !== String(me?.id) &&
+    employee.companyId === (authUser?.company_id || authUser?.companyId || 'speego-original')
+  )
+  const usesTeamApproval = isEmployee && !choosesHrApprover && (
+    !authUser?.authUserId || isLeaveRequest({
+      templateId: selectedTemplate?.id,
+      templateBaseId: selectedTemplate?.baseId,
+      attendanceSync: getTemplatePolicy(selectedTemplate).attendanceSync
+    })
   )
 
   useEffect(() => {
@@ -862,13 +872,15 @@ function Approvals() {
     [employees]
   )
 
+  const firstApprover = approverSteps[0]
+  const selectedHr = hrApprovers.some(hr => String(hr.id) === String(firstApprover?.approverId))
   const effectiveApproverSteps = usesTeamApproval
     ? teamLeader ? [{
         approverId: teamLeader.id,
         approverName: teamLeader.name,
         approverAvatar: teamLeader.avatar || ''
       }] : []
-    : approverSteps
+    : choosesHrApprover ? [selectedHr ? firstApprover : emptyStep()] : approverSteps
 
   const leaveDaysByYear = leavePreview?.by_year || {}
   const leaveBalances = leavePreview?.balances || {}
@@ -1018,6 +1030,7 @@ function Approvals() {
 
   const canDecideRequest = (r) => {
     if (!r || r.status !== 'pending') return false
+    if (r.hrApproverRequired) return isMyTurn(r)
     if (isMyTurn(r)) return true
     if (isAdmin || String(me?.role || '').toLowerCase() === 'hr') return true
     return leadsRequester(r)
@@ -1399,7 +1412,7 @@ function Approvals() {
     if (!subject.trim()) errs.subject = 'Vui lòng chọn về việc'
     if (!content.trim()) errs.content = 'Vui lòng nhập nội dung'
     if (!effectiveApproverSteps.some((s) => s.approverId)) {
-      errs.approvers = usesTeamApproval ? (leaderError || 'Chưa tìm được Leader của Team.') : 'Vui lòng chọn ít nhất 1 người phê duyệt'
+      errs.approvers = usesTeamApproval ? (leaderError || 'Chưa tìm được Leader của Team.') : choosesHrApprover ? 'Vui lòng chọn HR phê duyệt' : 'Vui lòng chọn ít nhất 1 người phê duyệt'
     } else if (effectiveApproverSteps.some((s) => !s.approverId)) {
       errs.approvers = 'Vui lòng chọn đầy đủ người phê duyệt hoặc xóa bước còn trống'
     }
@@ -1531,8 +1544,8 @@ function Approvals() {
           .map((s) => ({ ...s, decision: null, decidedAt: null, comment: '' })),
         createdAt: now
       }
-      if (isEmployee) {
-        const { error } = await supabase.rpc(usesTeamApproval ? 'submit_employee_approval' : 'submit_work_proposal', { p_data: payload })
+      if (isEmployee || choosesHrApprover) {
+        const { error } = await supabase.rpc(usesTeamApproval || choosesHrApprover ? 'submit_employee_approval' : 'submit_work_proposal', { p_data: payload })
         if (error) throw error
       } else {
         await fbPush(REQUESTS_PATH, { ...payload, companyId: authUser?.company_id || authUser?.companyId || 'speego-original' })
@@ -2404,7 +2417,7 @@ function Approvals() {
                       ) : <div className="apv-field-error">Chưa tìm được Leader của Team.</div>}
                     </div>
                   </div>}
-                  {!usesTeamApproval && approverSteps.map((step, idx) => (
+                  {!usesTeamApproval && effectiveApproverSteps.map((step, idx) => (
                     <div className="apv-tl-step" key={idx}>
                       <div className="apv-tl-step__rail">
                         <div className="apv-tl-step__dot apv-tl-step__dot--waiting">
@@ -2414,8 +2427,8 @@ function Approvals() {
                       </div>
                       <div className="apv-tl-step__body">
                         <div className="apv-tl-step__title">
-                          Phê duyệt
-                          {approverSteps.length > 1 && (
+                          {choosesHrApprover ? 'HR phê duyệt' : 'Phê duyệt'}
+                          {!choosesHrApprover && approverSteps.length > 1 && (
                             <button
                               className="apv-tl-remove-approver"
                               title="Xóa bước phê duyệt"
@@ -2437,14 +2450,16 @@ function Approvals() {
                                 <i className="fas fa-times"></i>
                               </button>
                             </div>
+                          ) : choosesHrApprover && !hrApprovers.length ? (
+                            <div className="apv-field-error">Chưa có tài khoản HR để phê duyệt.</div>
                           ) : (
                             <div className="apv-tl-add-approver" onClick={() => setPickerStepIndex(idx)}>
-                              <i className="fas fa-user-plus"></i> Chọn người phê duyệt
+                              <i className="fas fa-user-plus"></i> {choosesHrApprover ? 'Chọn HR phê duyệt' : 'Chọn người phê duyệt'}
                             </div>
                           )}
                           {pickerStepIndex === idx && (
                             <EmployeePicker
-                              employees={employees}
+                              employees={choosesHrApprover ? hrApprovers : employees}
                               onPick={(emp) => {
                                 updateStep(idx, {
                                   approverId: emp.id,
@@ -2461,7 +2476,7 @@ function Approvals() {
                     </div>
                   ))}
 
-                  {!usesTeamApproval && approverSteps.length < MAX_APPROVAL_STEPS && (
+                  {!usesTeamApproval && !choosesHrApprover && approverSteps.length < MAX_APPROVAL_STEPS && (
                     <button type="button" className="apv-tl-add-step" onClick={addStep}>
                       <i className="fas fa-plus"></i> Thêm bước phê duyệt
                     </button>
@@ -2688,7 +2703,7 @@ function Approvals() {
                         </div>
                         <div className="apv-tl-step__body">
                           <div className="apv-tl-step__title">
-                            Phê duyệt
+                            {choosesHrApprover ? 'HR phê duyệt' : 'Phê duyệt'}
                             <span className={`apv-tl-step__status apv-tl-step__status--${st}`}>
                               {st === 'approved'
                                 ? 'Đồng ý'
